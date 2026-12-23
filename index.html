@@ -6,19 +6,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FreshRiff Streaming Manager</title>
     <link rel="icon" type="image/png" href="css/unnamed.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/styles.css">
-    <base target="_blank">
-    <base target="_blank">
-    <base target="_blank">
 </head>
 
 <body>
+    <!-- Toast Container -->
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
     <!-- LOGIN SCREEN -->
     <div id="loginScreen">
+        <div class="login-backdrop"></div>
         <div class="login-container">
-            <div class="login-logo">🎬</div>
-            <h1 class="login-title">FreshRiff Manager</h1>
-            <p class="login-subtitle">Sistema de Gestión de Streaming</p>
+            <div class="login-brand">
+                <div class="login-logo-wrap">
+                    <img src="css/unnamed.png" alt="FreshRiff" class="login-logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                    <span class="login-logo-fallback" style="display: none;">🎬</span>
+                </div>
+                <h1 class="login-title">FreshRiff Manager</h1>
+                <p class="login-subtitle">Panel de Gestión de Suscripciones y Flujo de Caja</p>
+            </div>
 
             <div id="loginError" class="login-error">
                 ⚠️ Correo o contraseña incorrectos
@@ -26,57 +35,87 @@
 
             <form class="login-form" id="loginForm" onsubmit="handleLogin(event)">
                 <div class="form-group">
-                    <label for="loginEmail">📧 Correo Electrónico</label>
+                    <label for="loginEmail">Correo Electrónico</label>
                     <input type="email" id="loginEmail" required placeholder="tu@email.com" autocomplete="email" />
                 </div>
 
                 <div class="form-group">
-                    <label for="loginPassword">🔑 Contraseña</label>
-                    <input type="password" id="loginPassword" required placeholder="••••••••"
-                        autocomplete="current-password" />
+                    <label for="loginPassword">Contraseña</label>
+                    <input type="password" id="loginPassword" required placeholder="••••••••" autocomplete="current-password" />
                 </div>
 
                 <button type="submit" class="login-btn">
-                    🔓 Ingresar al Sistema
+                    <span>🔓</span> Ingresar al Sistema
                 </button>
             </form>
 
             <div class="security-badge">
-                🔒 Acceso Restringido • Solo Administradores
+                <span class="dot-online"></span> Acceso Restringido • Administradores
             </div>
         </div>
     </div>
 
     <!-- MAIN CONTENT (Hidden until login) -->
     <div id="mainContent">
-        <header>
+        <header class="app-header">
             <div class="header-content">
-                <div class="logo">🎬 FreshRiff Streaming Manager</div>
-                <div class="user-info">
-                    <span id="userEmailDisplay" style="color: var(--text-secondary); font-size: 14px;"></span>
-                    <button class="logout-btn" onclick="logout()">Cerrar Sesión</button>
+                <div class="header-top-row">
+                    <div class="logo" onclick="showSection('dashboard')" style="cursor: pointer;">
+                        <img src="css/unnamed.png" alt="FreshRiff" class="header-logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
+                        <span class="header-logo-fallback" style="display: none;">🎬</span>
+                        <div class="logo-text-group">
+                            <span class="logo-title">FreshRiff</span>
+                            <span class="logo-sub">Streaming Manager</span>
+                        </div>
+                    </div>
+
+                    <div class="user-info">
+                        <div class="user-chip">
+                            <span class="dot-online"></span>
+                            <span id="userEmailDisplay"></span>
+                        </div>
+                        <button type="button" class="logout-btn" onclick="logout()">Cerrar Sesión</button>
+                    </div>
                 </div>
-                <nav class="nav-tabs">
-                    <button class="nav-tab active" onclick="showSection('dashboard')">
-                        📊 Dashboard
+
+                <nav class="nav-tabs" aria-label="Navegación principal">
+                    <button type="button" class="nav-tab active" data-section="dashboard" onclick="showSection('dashboard')">
+                        <span class="nav-icon">📊</span>
+                        <span>Dashboard</span>
+                        <span class="nav-badge nav-badge-danger" id="alertsNavBadge" style="display: none;">0</span>
                     </button>
-                    <button class="nav-tab" onclick="showSection('accounts')">
-                        📺 Cuentas
+                    <button type="button" class="nav-tab" data-section="accounts" onclick="showSection('accounts')">
+                        <span class="nav-icon">📺</span>
+                        <span>Cuentas</span>
                     </button>
-                    <button class="nav-tab" onclick="showSection('platformsCatalog')">
-                        🧩 Plataformas
+                    <button type="button" class="nav-tab" data-section="platformsCatalog" onclick="showSection('platformsCatalog')">
+                        <span class="nav-icon">🧩</span>
+                        <span>Plataformas</span>
                     </button>
-                    <button class="nav-tab" onclick="showSection('clients')">
-                        👥 Clientes
+                    <button type="button" class="nav-tab" data-section="promos" onclick="showSection('promos')">
+                        <span class="nav-icon">🏷️</span>
+                        <span>Promos</span>
+                        <span class="nav-badge nav-badge-success" id="activePromosBadge" style="display: none;">0</span>
                     </button>
-                    <button class="nav-tab" onclick="showSection('payments')">
-                        💰 Mi Caja
+                    <button type="button" class="nav-tab" data-section="clients" onclick="showSection('clients')">
+                        <span class="nav-icon">👥</span>
+                        <span>Clientes</span>
+                        <span class="nav-badge" id="activeClientsBadge">0</span>
+                    </button>
+                    <button type="button" class="nav-tab" data-section="inactiveClients" onclick="showSection('inactiveClients')">
+                        <span class="nav-icon">🚫</span>
+                        <span>Dados de Baja</span>
+                        <span class="nav-badge nav-badge-muted" id="inactiveClientsBadge" style="display: none;">0</span>
+                    </button>
+                    <button type="button" class="nav-tab" data-section="payments" onclick="showSection('payments')">
+                        <span class="nav-icon">💰</span>
+                        <span>Mi Caja</span>
                     </button>
                 </nav>
             </div>
         </header>
 
-        <div class="container">
+        <main class="container">
             <!-- DASHBOARD -->
             <section id="dashboard" class="section active">
                 <div class="current-month-banner" id="currentMonthBanner">
@@ -85,128 +124,310 @@
 
                 <div class="stats-grid">
                     <div class="stat-card success">
-                        <div class="stat-label">💵 DINERO EN CAJA (Mes Actual)</div>
+                        <div class="stat-top">
+                            <div class="stat-label">Dinero en Caja (Mes Actual)</div>
+                            <span class="stat-icon">💵</span>
+                        </div>
                         <div class="stat-value" id="cashInHand">$0.00</div>
-                        <small style="color: var(--text-secondary)">Solo pagos de clientes de este mes</small>
+                        <small class="stat-sub">Solo pagos de clientes de este mes</small>
                     </div>
                     <div class="stat-card danger">
-                        <div class="stat-label">💸 COSTOS MENSUALES (Debes pagar)</div>
+                        <div class="stat-top">
+                            <div class="stat-label">Costos Mensuales</div>
+                            <span class="stat-icon">💸</span>
+                        </div>
                         <div class="stat-value" id="monthlyCosts">$0.00</div>
-                        <small style="color: var(--text-secondary)">Lo que debes pagar por plataformas</small>
+                        <small class="stat-sub">Lo que debes pagar por plataformas</small>
                     </div>
                     <div class="stat-card info" id="netCashCard">
-                        <div class="stat-label">📊 TU GANANCIA NETA (Para Gastar)</div>
+                        <div class="stat-top">
+                            <div class="stat-label">Ganancia Neta</div>
+                            <span class="stat-icon">📈</span>
+                        </div>
                         <div class="stat-value" id="netCashFlow">$0.00</div>
-                        <small style="color: var(--text-secondary)" id="netCashText">Diferencia entre ingresos y
-                            costos</small>
+                        <small class="stat-sub" id="netCashText">Diferencia entre ingresos y costos</small>
                     </div>
                     <div class="stat-card warning">
-                        <div class="stat-label">👥 Clientes Activos</div>
+                        <div class="stat-top">
+                            <div class="stat-label">Clientes Activos</div>
+                            <span class="stat-icon">👥</span>
+                        </div>
                         <div class="stat-value" id="totalClients">0</div>
+                        <small class="stat-sub" id="inactiveClientsSubtext">Con al menos una plataforma activa</small>
                     </div>
                 </div>
 
                 <div class="card">
-                    <h2 class="section-title">🚨 Alertas de Vencimiento</h2>
+                    <div class="card-header">
+                        <h2 class="section-title">🚨 Alertas de Vencimiento</h2>
+                    </div>
                     <div id="alertsContainer">
-                        <p style="
-                    color: var(--text-secondary);
-                    text-align: center;
-                    padding: 40px;
-                  ">
-                            No hay alertas pendientes
-                        </p>
+                        <div class="empty-state">
+                            <div class="empty-state-icon">🎉</div>
+                            <p>No hay alertas pendientes</p>
+                        </div>
                     </div>
                 </div>
 
                 <div class="card">
-                    <h2 class="section-title">📋 Disponibilidad de Perfiles</h2>
+                    <div class="card-header">
+                        <h2 class="section-title">📋 Disponibilidad de Perfiles</h2>
+                    </div>
                     <div class="accounts-grid" id="dashboardAccounts"></div>
                 </div>
             </section>
 
-            <!-- CUENTAS -->
+            <!-- CUENTAS (OPTIMIZADA Y COMPACTA) -->
             <section id="accounts" class="section">
                 <div class="card">
                     <div class="card-header">
-                        <h2 class="section-title">📺 Gestión de Cuentas</h2>
-                        <div style="display: flex; gap: 10px;">
-                            <button class="btn btn-warning" onclick="reviewAndRepairAccounts()" title="Busca perfiles marcados como ocupados que ya no corresponden a ninguna asignación real de cliente, y los libera">
+                        <div>
+                            <h2 class="section-title">📺 Gestión de Cuentas</h2>
+                            <div class="accounts-summary-bar" id="accountsSummaryBar"></div>
+                        </div>
+                        <div class="header-actions">
+                            <button type="button" class="btn btn-secondary" onclick="showSection('platformsCatalog')" title="Editar precios y costos de forma global por plataforma">
+                                💲 Precios globales
+                            </button>
+                            <button type="button" class="btn btn-warning" onclick="reviewAndRepairAccounts()" title="Busca perfiles marcados como ocupados que ya no corresponden a ninguna asignación real de cliente, y los libera">
                                 🔧 Verificar cuentas
                             </button>
-                            <button class="btn btn-primary" onclick="openModal('accountModal')">
+                            <button type="button" class="btn btn-primary" onclick="openModal('accountModal')">
                                 + Nueva Cuenta
                             </button>
                         </div>
                     </div>
 
-                    <div class="price-section">
-                        <div class="price-section-title">💲 Editor Rápido de Precios</div>
-                        <div id="quickPriceEditor" style="
-                    display: grid;
-                    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-                    gap: 15px;
-                  "></div>
+                    <div class="accounts-toolbar">
+                        <div class="search-box" style="margin-bottom: 0; flex: 1; min-width: 220px;">
+                            <span class="search-icon">🔍</span>
+                            <input type="text" id="accountSearch" placeholder="Filtrar cuenta por correo o plataforma..." oninput="renderAccounts()" />
+                        </div>
+                        <button type="button" class="platform-filter-btn" id="accountsOnlyFreeBtn" onclick="toggleAccountsOnlyFree()">
+                            🟢 Solo con perfiles libres
+                        </button>
                     </div>
 
-                    <div class="accounts-grid" id="accountsGrid" style="margin-top: 30px"></div>
+                    <div id="accountPlatformFilters" class="platform-filter-bar" style="margin-top: 12px; margin-bottom: 18px;"></div>
+
+                    <div class="accounts-grid accounts-grid-compact" id="accountsGrid"></div>
                 </div>
             </section>
 
-            <!-- CATÁLOGO DE PLATAFORMAS -->
+            <!-- CENTRO GLOBAL DE PLATAFORMAS -->
             <section id="platformsCatalog" class="section">
                 <div class="card">
                     <div class="card-header">
-                        <h2 class="section-title">🧩 Catálogo de Plataformas</h2>
-                        <button class="btn btn-success" onclick="openModal('newPlatformModal')">
-                            + Nueva Plataforma
-                        </button>
+                        <div>
+                            <h2 class="section-title" style="margin-bottom: 4px;">🧩 Plataformas y Precios Globales</h2>
+                            <p class="section-subtitle">Administrá precios, costos y logos desde un solo lugar. Tocá el logo de cualquier plataforma para cambiar su imagen.</p>
+                        </div>
+                        <div class="header-actions">
+                            <button type="button" class="btn btn-ghost" id="restoreBuiltinsBtn" onclick="openRestoreBuiltinsModal()" style="display: none;">
+                                ↩️ Restaurar eliminadas (<span id="hiddenBuiltinsCount">0</span>)
+                            </button>
+                            <button type="button" class="btn btn-success" onclick="openModal('newPlatformModal')">
+                                + Nueva Plataforma
+                            </button>
+                        </div>
                     </div>
+
                     <div class="info-box">
-                        <strong>💡 ¿Para qué sirve esto?</strong><br />
-                        Acá agregás nuevos servicios de streaming (además de los que ya vienen
-                        incluidos: Netflix, Disney+, Prime Video, etc). Una vez que creás una
-                        plataforma, va a aparecer disponible para elegir cuando registres una
-                        cuenta nueva en "📺 Cuentas".
+                        <strong>💡 Administración global:</strong> Editá el <strong>Precio por Perfil</strong> o el <strong>Costo Mensual</strong> de cualquier plataforma y aplicalo en un clic a todas sus cuentas. Si una plataforma (incluso de fábrica) está vacía y sin clientes activos, podés eliminarla desde su tarjeta y restaurarla cuando quieras.
                     </div>
-                    <div class="accounts-grid" id="customPlatformsGrid" style="margin-top: 20px"></div>
+
+                    <div class="platform-filter-bar" id="catalogFilterTabs" style="margin: 16px 0 20px;">
+                        <button type="button" class="platform-filter-btn active" data-catalog-filter="all" onclick="setCatalogFilter('all')">Todas</button>
+                        <button type="button" class="platform-filter-btn" data-catalog-filter="withAccounts" onclick="setCatalogFilter('withAccounts')">📺 Con cuentas</button>
+                        <button type="button" class="platform-filter-btn" data-catalog-filter="builtin" onclick="setCatalogFilter('builtin')">⭐ De fábrica</button>
+                        <button type="button" class="platform-filter-btn" data-catalog-filter="custom" onclick="setCatalogFilter('custom')">🧩 Personalizadas</button>
+                    </div>
+
+                    <div class="accounts-grid" id="customPlatformsGrid"></div>
                 </div>
             </section>
 
-            <!-- CLIENTES -->
+            <!-- PROMOS Y DESCUENTOS (NUEVA SECCIÓN) -->
+            <section id="promos" class="section">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2 class="section-title" style="margin-bottom: 4px;">🏷️ Promociones Especiales</h2>
+                            <p class="section-subtitle">Creá promos personalizadas (ej. Bienvenida solo 1er mes en apps nuevas, escalonadas o por porcentaje fijo).</p>
+                        </div>
+                        <button type="button" class="btn btn-success" onclick="openPromoModal()">
+                            + Nueva Promo
+                        </button>
+                    </div>
+
+                    <div class="info-box">
+                        <strong>💡 Cómo interactúan las promos:</strong> Cuando un cliente contrata o renueva, el sistema evalúa las reglas base y las promos activas/habilitadas, y aplica automáticamente <strong>el mayor beneficio</strong> en cada plataforma (sin acumular descuentos). Las promos de <strong>"1ra vez por plataforma"</strong> solo se aplican en el primer mes de cada app que ese cliente nunca haya contratado antes; el historial queda guardado para siempre.
+                    </div>
+
+                    <div class="promos-grid" id="promosListGrid"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2 class="section-title" style="margin-bottom: 4px;">⚙️ Reglas Base de Descuento</h2>
+                            <p class="section-subtitle">Descuentos permanentes por cantidad de plataformas (1 mes) y por contratación trimestral (3 meses).</p>
+                        </div>
+                    </div>
+
+                    <form id="baseDiscountSettingsForm">
+                        <div class="grid-2">
+                            <div class="base-rule-card">
+                                <div class="base-rule-header">
+                                    <div>
+                                        <strong style="font-size: 15px;">📦 Descuento por Cantidad (1 mes)</strong>
+                                        <small class="form-hint" style="margin-top: 2px;">Aplica según cuántas plataformas distintas contrate o renueve juntas.</small>
+                                    </div>
+                                    <label class="switch-toggle" title="Activar o desactivar descuento por cantidad">
+                                        <input type="checkbox" id="ruleVolumeEnabled" checked />
+                                        <span class="switch-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="tier-inputs-grid">
+                                    <div>
+                                        <label>3 plat. (%)</label>
+                                        <input type="number" id="tierVol3" min="0" max="100" step="1" value="10" />
+                                    </div>
+                                    <div>
+                                        <label>4 plat. (%)</label>
+                                        <input type="number" id="tierVol4" min="0" max="100" step="1" value="12" />
+                                    </div>
+                                    <div>
+                                        <label>5 plat. (%)</label>
+                                        <input type="number" id="tierVol5" min="0" max="100" step="1" value="15" />
+                                    </div>
+                                    <div>
+                                        <label>6 plat. (%)</label>
+                                        <input type="number" id="tierVol6" min="0" max="100" step="1" value="18" />
+                                    </div>
+                                    <div>
+                                        <label>7+ plat. (%)</label>
+                                        <input type="number" id="tierVol7" min="0" max="100" step="1" value="20" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="base-rule-card">
+                                <div class="base-rule-header">
+                                    <div>
+                                        <strong style="font-size: 15px;">⏰ Descuento por Tiempo (3 meses)</strong>
+                                        <small class="form-hint" style="margin-top: 2px;">Aplica cuando el cliente contrata o renueva por 3 meses.</small>
+                                    </div>
+                                    <label class="switch-toggle" title="Activar o desactivar descuento por 3 meses">
+                                        <input type="checkbox" id="ruleTime3mEnabled" checked />
+                                        <span class="switch-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="form-group" style="margin-top: 12px; margin-bottom: 0;">
+                                    <label>Porcentaje de descuento (%)</label>
+                                    <input type="number" id="ruleTime3mPercent" min="0" max="100" step="1" value="10" style="max-width: 180px; font-family: var(--font-mono);" />
+                                    <small class="form-hint">Se muestra automáticamente en el resumen de Alta y Renovación.</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="margin-top: 18px; display: flex; justify-content: flex-end;">
+                            <button type="submit" class="btn btn-primary">
+                                💾 Guardar Reglas Base
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- CLIENTES ACTIVOS -->
             <section id="clients" class="section">
-                <div style="margin-bottom: 20px">
-                    <button class="btn btn-success btn-large" onclick="openModal('addClientModal')">
+                <div class="clients-toolbar">
+                    <button type="button" class="btn btn-success btn-large" onclick="openModal('addClientModal')">
                         ➕ Añadir Nuevo Cliente
+                    </button>
+                    <button type="button" class="btn btn-ghost" id="goToInactiveBanner" onclick="showSection('inactiveClients')" style="display: none;">
+                        🚫 Ver clientes dados de baja (<span id="goToInactiveCount">0</span>)
                     </button>
                 </div>
 
                 <div class="card">
-                    <h2 class="section-title">👥 Buscar Clientes</h2>
+                    <div class="card-header">
+                        <div>
+                            <h2 class="section-title" style="margin-bottom: 2px;">👥 Clientes Activos</h2>
+                            <p class="section-subtitle">Tocá cualquier cliente de la tabla para desplegar sus cuentas y copiar credenciales al instante.</p>
+                        </div>
+                    </div>
+
                     <div class="search-box">
                         <span class="search-icon">🔍</span>
-                        <input type="text" id="clientSearch" placeholder="Buscar por nombre, apellido, PIN o plataforma..."
-                            onkeyup="searchClients()" />
+                        <input type="text" id="clientSearch" placeholder="Buscar por nombre, apellido, PIN o plataforma..." onkeyup="searchClients()" />
                     </div>
-                    <div id="platformFilterButtons" style="display: flex; flex-wrap: wrap; gap: 8px; margin: 15px 0;"></div>
+
+                    <div id="platformFilterButtons" class="platform-filter-bar"></div>
+
                     <div id="searchResults" style="display: none">
-                        <h3 style="margin-bottom: 15px">Resultados de Búsqueda</h3>
+                        <h3 class="subsection-title">Resultados de Búsqueda</h3>
                         <div id="searchResultsList"></div>
                     </div>
-                    <h3 style="margin: 30px 0 15px 0">Lista Completa de Clientes</h3>
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>PIN</th>
-                                <th>Apellido, Nombre <button type="button" class="sort-btn" id="sortBtn-lastName" onclick="handleSortButtonClick('lastName')" title="Ordenar por apellido">⇅</button></th>
-                                <th>Plataformas <button type="button" class="sort-btn" id="sortBtn-platform" onclick="handleSortButtonClick('platform')" title="Ordenar por plataforma">⇅</button></th>
-                                <th>Vencimiento <button type="button" class="sort-btn" id="sortBtn-expiry" onclick="handleSortButtonClick('expiry')" title="Ordenar por vencimiento">⇅</button></th>
-                                <th>Estado <button type="button" class="sort-btn" id="sortBtn-estado" onclick="handleSortButtonClick('estado')" title="Ordenar por estado">⇅</button></th>
-                                <th>Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody id="clientsTable"></tbody>
-                    </table>
+
+                    <h3 class="subsection-title" style="margin-top: 26px;">Lista de Clientes Activos</h3>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>PIN</th>
+                                    <th>Apellido, Nombre <button type="button" class="sort-btn" id="sortBtn-lastName" onclick="handleSortButtonClick('lastName')" title="Ordenar por apellido">⇅</button></th>
+                                    <th>Plataformas <button type="button" class="sort-btn" id="sortBtn-platform" onclick="handleSortButtonClick('platform')" title="Ordenar por plataforma">⇅</button></th>
+                                    <th>Vencimiento <button type="button" class="sort-btn" id="sortBtn-expiry" onclick="handleSortButtonClick('expiry')" title="Ordenar por vencimiento">⇅</button></th>
+                                    <th>Estado <button type="button" class="sort-btn" id="sortBtn-estado" onclick="handleSortButtonClick('estado')" title="Ordenar por estado">⇅</button></th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="clientsTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- CLIENTES DADOS DE BAJA -->
+            <section id="inactiveClients" class="section">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2 class="section-title" style="margin-bottom: 4px;">🚫 Clientes Dados de Baja</h2>
+                            <p class="section-subtitle" id="inactiveClientsCountHeader">Clientes que actualmente no tienen plataformas contratadas.</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary" onclick="showSection('clients')">
+                            ← Volver a Activos
+                        </button>
+                    </div>
+
+                    <div class="info-box info-box-muted">
+                        <strong>ℹ️ ¿Cómo funciona esta sección?</strong><br />
+                        Cuando le quitás todas las plataformas a un cliente, pasa automáticamente acá en lugar de mostrarse en la lista activa. Su PIN y su historial de plataformas quedan guardados (para respetar las promos de 1ra vez) y podés <strong>reactivarlo en un clic</strong> o eliminarlo definitivamente.
+                    </div>
+
+                    <div class="search-box" style="margin-top: 16px;">
+                        <span class="search-icon">🔍</span>
+                        <input type="text" id="inactiveClientSearch" placeholder="Buscar cliente dado de baja por nombre, apellido o PIN..." onkeyup="renderInactiveClients()" />
+                    </div>
+
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>PIN</th>
+                                    <th>Apellido, Nombre</th>
+                                    <th>Último Pago</th>
+                                    <th>Fecha de Baja</th>
+                                    <th>Estado</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inactiveClientsTable"></tbody>
+                        </table>
+                    </div>
                 </div>
             </section>
 
@@ -217,32 +438,41 @@
                 </div>
 
                 <div class="card">
-                    <h2 class="section-title">💰 Mi Caja - Flujo de Caja Real</h2>
-
-                    <div class="month-selector" id="monthSelector">
-                        <!-- Se genera dinámicamente -->
+                    <div class="card-header">
+                        <h2 class="section-title">💰 Mi Caja - Flujo de Caja Real</h2>
                     </div>
+
+                    <div class="month-selector" id="monthSelector"></div>
 
                     <div class="stats-grid" style="margin-top: 20px">
                         <div class="stat-card success">
-                            <div class="stat-label">💵 INGRESOS DEL MES SELECCIONADO</div>
+                            <div class="stat-top">
+                                <div class="stat-label">Ingresos del Mes</div>
+                                <span class="stat-icon">💵</span>
+                            </div>
                             <div class="stat-value" id="selectedMonthIncome">$0.00</div>
-                            <small style="color: var(--text-secondary)">Solo clientes que pagaron este mes</small>
+                            <small class="stat-sub">Solo clientes que pagaron este mes</small>
                         </div>
                         <div class="stat-card danger">
-                            <div class="stat-label">💸 COSTOS FIJOS MENSUALES</div>
+                            <div class="stat-top">
+                                <div class="stat-label">Costos Fijos Mensuales</div>
+                                <span class="stat-icon">💸</span>
+                            </div>
                             <div class="stat-value" id="selectedMonthCosts">$0.00</div>
-                            <small style="color: var(--text-secondary)">Lo que debes pagar por plataformas</small>
+                            <small class="stat-sub">Lo que debes pagar por plataformas</small>
                         </div>
                         <div class="stat-card info" id="selectedNetCard">
-                            <div class="stat-label">🎯 TU GANANCIA (Dinero para Gastar)</div>
+                            <div class="stat-top">
+                                <div class="stat-label">Tu Ganancia Real</div>
+                                <span class="stat-icon">🎯</span>
+                            </div>
                             <div class="stat-value" id="selectedMonthNet">$0.00</div>
-                            <small style="color: var(--text-secondary)">Esta es tu ganancia real del mes</small>
+                            <small class="stat-sub">Dinero disponible del mes</small>
                         </div>
                     </div>
 
-                    <div class="summary-box" style="margin-top: 30px">
-                        <h4 style="margin-bottom: 15px; color: var(--accent-primary)">
+                    <div class="summary-box" style="margin-top: 24px">
+                        <h4 style="margin-bottom: 16px; color: var(--accent-primary)">
                             📊 Desglose por Plataforma
                         </h4>
                         <div id="platformBreakdown"></div>
@@ -251,18 +481,19 @@
                     <div class="info-box" style="margin-top: 20px">
                         <strong>💡 ¿Cómo se calcula tu ganancia?</strong><br />
                         1. <strong>Ingresos:</strong> Solo sumamos lo que pagaron los
-                        clientes cuya <strong>fecha de pago</strong> cae en el mes
-                        seleccionado<br />
+                        clientes cuya <strong>fecha de pago</strong> cae en el mes seleccionado.<br />
                         2. <strong>Costos:</strong> Sumamos todos los costos mensuales de
-                        tus plataformas (Netflix, Disney+, etc.)<br />
+                        tus plataformas (Netflix, Disney+, etc.).<br />
                         3. <strong>Ganancia:</strong> Ingresos - Costos =
-                        <span class="highlight-success">Dinero que puedes gastar</span>
+                        <span class="highlight-success">Dinero que puedes gastar</span>.
                     </div>
                 </div>
 
-                <div class="grid-2" style="margin-top: 30px">
+                <div class="grid-2" style="margin-top: 24px">
                     <div class="card">
-                        <h2 class="section-title">💳 Registrar Pago de Cuentas</h2>
+                        <div class="card-header">
+                            <h2 class="section-title">💳 Registrar Pago de Cuentas</h2>
+                        </div>
                         <form id="paymentForm">
                             <div class="form-group">
                                 <label>Cuenta a Pagar</label>
@@ -276,7 +507,7 @@
                                 <label>Fecha de Pago</label>
                                 <input type="date" id="paymentDate" required />
                             </div>
-                            <button type="submit" class="btn btn-danger">
+                            <button type="submit" class="btn btn-danger" style="width: 100%;">
                                 Registrar Pago
                             </button>
                         </form>
@@ -284,62 +515,203 @@
                     </div>
 
                     <div class="card">
-                        <h2 class="section-title">📅 Próximos Pagos</h2>
+                        <div class="card-header">
+                            <h2 class="section-title">📅 Próximos Pagos</h2>
+                        </div>
                         <div id="upcomingPayments"></div>
                     </div>
                 </div>
             </section>
+        </main>
+
+        <!-- Modal Crear / Editar Promo -->
+        <div id="promoModal" class="modal">
+            <div class="modal-content" style="max-width: 580px">
+                <div class="modal-header">
+                    <h2 class="modal-title success" id="promoModalTitle">🏷️ Nueva Promo</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('promoModal')">&times;</button>
+                </div>
+                <form id="promoForm">
+                    <input type="hidden" id="promoId" />
+
+                    <div class="form-group">
+                        <label class="field-label-required">Nombre de la Promo</label>
+                        <input type="text" id="promoName" required placeholder="Ej: Promo Bienvenida, Promo Verano..." />
+                    </div>
+
+                    <div class="form-group">
+                        <label>Descripción / Nota interna (opcional)</label>
+                        <input type="text" id="promoDescription" placeholder="Ej: Solo primer mes en apps que el cliente nunca contrató" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="field-label-required">¿A quién y cuándo aplica?</label>
+                        <select id="promoScope" onchange="handlePromoScopeChange()">
+                            <option value="first_time_platform">🆕 Solo apps nuevas del cliente (1ra vez por app, solo 1er mes)</option>
+                            <option value="first_time_client">👤 Solo clientes nuevos (1ra compra única, solo 1er mes)</option>
+                            <option value="all_1m">📅 Cualquier contratación o renovación de 1 mes</option>
+                            <option value="all_any">🌐 Cualquier contratación o renovación (1, 2 o 3 meses)</option>
+                        </select>
+                        <small class="form-hint" id="promoScopeHint">Cada app contratada queda en el historial del cliente: nunca podrá volver a usar esta promo en la misma app.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="field-label-required">Tipo de Porcentaje</label>
+                        <select id="promoDiscountMode" onchange="handlePromoModeChange()">
+                            <option value="flat">Porcentaje fijo (ej: 25% en cada app elegible)</option>
+                            <option value="tiered">Escalonado por cantidad de apps (ej: 15% en 1 app, 25% en 3+ juntas)</option>
+                        </select>
+                    </div>
+
+                    <div id="promoFlatFields" class="highlight-panel success-panel" style="margin-bottom: 16px;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label class="field-label-required">Porcentaje de Descuento (%)</label>
+                            <input type="number" id="promoFlatPercent" min="1" max="100" step="1" value="25" style="font-family: var(--font-mono);" />
+                        </div>
+                    </div>
+
+                    <div id="promoTieredFields" class="highlight-panel success-panel" style="display: none; margin-bottom: 16px;">
+                        <label style="color: var(--accent-success); margin-bottom: 10px;">Porcentajes según cantidad de apps elegibles juntas</label>
+                        <div class="grid-3">
+                            <div>
+                                <label style="font-size: 12px;">1 app (%)</label>
+                                <input type="number" id="promoTier1" min="0" max="100" step="1" value="15" style="font-family: var(--font-mono);" />
+                            </div>
+                            <div>
+                                <label style="font-size: 12px;">2 apps (%)</label>
+                                <input type="number" id="promoTier2" min="0" max="100" step="1" value="15" style="font-family: var(--font-mono);" />
+                            </div>
+                            <div>
+                                <label style="font-size: 12px;">3+ apps (%)</label>
+                                <input type="number" id="promoTier3" min="0" max="100" step="1" value="25" style="font-family: var(--font-mono);" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Plataformas incluidas (sin tildar = aplica a TODAS)</label>
+                        <div id="promoPlatformsPicker" class="promo-platforms-picker"></div>
+                    </div>
+
+                    <div class="grid-2" style="margin-bottom: 16px;">
+                        <label class="checkbox-card" for="promoAutoApply">
+                            <input type="checkbox" id="promoAutoApply" checked />
+                            <span>Aplicar automáticamente si califica</span>
+                        </label>
+                        <label class="checkbox-card" for="promoActive">
+                            <input type="checkbox" id="promoActive" checked />
+                            <span>Promo activa</span>
+                        </label>
+                    </div>
+
+                    <div class="modal-footer-actions">
+                        <button type="submit" class="btn btn-success" style="flex: 2">
+                            💾 Guardar Promo
+                        </button>
+                        <button type="button" id="promoDeleteBtn" class="btn btn-danger" onclick="deleteCurrentPromo()" style="flex: 1; display: none;">
+                            🗑️ Eliminar
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="closeModal('promoModal')" style="flex: 1">
+                            Cancelar
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Modal Restaurar Plataformas de Fábrica Eliminadas -->
+        <div id="restoreBuiltinsModal" class="modal">
+            <div class="modal-content" style="max-width: 460px">
+                <div class="modal-header">
+                    <h2 class="modal-title primary">↩️ Plataformas Eliminadas</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('restoreBuiltinsModal')">&times;</button>
+                </div>
+                <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 14px;">
+                    Estas plataformas de fábrica fueron ocultadas porque estaban vacías. Tocá "Restaurar" si volvés a trabajar con alguna.
+                </p>
+                <div id="restoreBuiltinsList"></div>
+                <div class="modal-footer-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('restoreBuiltinsModal')" style="width: 100%;">
+                        Cerrar
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Cambiar Logo de Plataforma de Fábrica -->
+        <div id="builtinLogoModal" class="modal">
+            <div class="modal-content" style="max-width: 440px">
+                <div class="modal-header">
+                    <h2 class="modal-title primary" id="builtinLogoModalTitle">🖼️ Logo de Plataforma</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('builtinLogoModal')">&times;</button>
+                </div>
+                <input type="hidden" id="builtinLogoPlatformName" />
+                <div class="form-group">
+                    <label>Subir imagen de logo (PNG, JPG o WebP)</label>
+                    <input type="file" id="builtinLogoFile" accept="image/*" onchange="handleBuiltinLogoChange(this)" />
+                    <small class="form-hint">Reemplaza el emoji de esta plataforma en toda la aplicación.</small>
+                    <div id="builtinLogoPreviewWrap" class="logo-preview-wrap" style="display: none;">
+                        <img id="builtinLogoPreview" src="" alt="Logo" class="logo-preview-img" />
+                        <button type="button" class="btn btn-secondary" onclick="removeBuiltinLogo()" style="padding: 6px 12px; font-size: 12px;">
+                            🗑️ Quitar logo
+                        </button>
+                    </div>
+                </div>
+                <div class="modal-footer-actions">
+                    <button type="button" class="btn btn-primary" onclick="saveBuiltinLogo()" style="flex: 2">
+                        💾 Guardar Logo
+                    </button>
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('builtinLogoModal')" style="flex: 1">
+                        Cancelar
+                    </button>
+                </div>
+            </div>
         </div>
 
         <!-- Modal Nueva Plataforma (Catálogo) -->
         <div id="newPlatformModal" class="modal">
-            <div class="modal-content" style="max-width: 500px">
+            <div class="modal-content" style="max-width: 520px">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-success)">🧩 Nueva Plataforma</h2>
-                    <button class="close-btn" onclick="closeModal('newPlatformModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title success">🧩 Nueva Plataforma</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('newPlatformModal')">&times;</button>
                 </div>
                 <form id="newPlatformForm">
                     <div class="form-group">
                         <label class="field-label-required">Nombre de la Plataforma</label>
                         <input type="text" id="newPlatformName" required placeholder="Ej: MioTV" />
-                        <small style="color: var(--text-secondary)">Así va a aparecer en todos los listados</small>
+                        <small class="form-hint">Así va a aparecer en todos los listados</small>
                     </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Cantidad de Perfiles</label>
-                        <input type="number" id="newPlatformProfiles" required min="1" max="20" placeholder="Ej: 5" />
-                        <small style="color: var(--text-secondary)">Cuántos perfiles tiene cada cuenta de esta
-                            plataforma</small>
-                    </div>
-                    <div class="form-group">
-                        <label>Ícono (emoji, opcional)</label>
-                        <input type="text" id="newPlatformIcon" maxlength="4" placeholder="📡" />
-                        <small style="color: var(--text-secondary)">Dejar en blanco para usar 📺 por defecto</small>
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label class="field-label-required">Cantidad de Perfiles</label>
+                            <input type="number" id="newPlatformProfiles" required min="1" max="20" placeholder="Ej: 5" />
+                        </div>
+                        <div class="form-group">
+                            <label>Ícono (emoji, opcional)</label>
+                            <input type="text" id="newPlatformIcon" maxlength="4" placeholder="📡" />
+                        </div>
                     </div>
                     <div class="form-group">
                         <label>Color del Ícono</label>
-                        <input type="color" id="newPlatformColor" value="#3b82f6" style="height: 50px; padding: 6px;" />
+                        <input type="color" id="newPlatformColor" value="#3b82f6" class="color-input" />
                     </div>
                     <div class="form-group">
                         <label>Logo (imagen, opcional)</label>
                         <input type="file" id="newPlatformLogoFile" accept="image/*" onchange="handleNewPlatformLogoChange(this)" />
-                        <small style="color: var(--text-secondary)">Si subís una imagen, se usa en vez del emoji en
-                            toda la app</small>
-                        <div id="newPlatformLogoPreviewWrap" style="display: none; margin-top: 8px;">
-                            <img id="newPlatformLogoPreview" src="" alt="Logo"
-                                style="width: 60px; height: 60px; object-fit: contain; background: #fff; border-radius: 8px; padding: 6px;" />
+                        <small class="form-hint">Si subís una imagen, se usa en vez del emoji en toda la app</small>
+                        <div id="newPlatformLogoPreviewWrap" class="logo-preview-wrap" style="display: none;">
+                            <img id="newPlatformLogoPreview" src="" alt="Logo" class="logo-preview-img" />
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label>Precio de Venta por Defecto (opcional)</label>
-                        <input type="number" id="newPlatformPrice" step="0.01" placeholder="Ej: 2500" />
-                        <small style="color: var(--text-secondary)">Se precarga solo al crear una cuenta nueva de
-                            esta plataforma</small>
-                    </div>
-                    <div class="form-group">
-                        <label>Costo por Defecto (opcional)</label>
-                        <input type="number" id="newPlatformCost" step="0.01" placeholder="Ej: 1000" />
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label>Precio de Venta por Defecto</label>
+                            <input type="number" id="newPlatformPrice" step="0.01" placeholder="Ej: 2500" />
+                        </div>
+                        <div class="form-group">
+                            <label>Costo por Defecto</label>
+                            <input type="number" id="newPlatformCost" step="0.01" placeholder="Ej: 1000" />
+                        </div>
                     </div>
                     <button type="submit" class="btn btn-success" style="width: 100%; margin-top: 10px">
                         Guardar Plataforma
@@ -350,12 +722,10 @@
 
         <!-- Modal Editar Plataforma (Catálogo) -->
         <div id="editPlatformCatalogModal" class="modal">
-            <div class="modal-content" style="max-width: 500px">
+            <div class="modal-content" style="max-width: 520px">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-primary)">✏️ Editar Plataforma</h2>
-                    <button class="close-btn" onclick="closeModal('editPlatformCatalogModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title primary">✏️ Editar Plataforma</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('editPlatformCatalogModal')">&times;</button>
                 </div>
                 <form id="editPlatformCatalogForm">
                     <input type="hidden" id="editPlatformCatalogId" />
@@ -363,40 +733,42 @@
                         <label class="field-label-required">Nombre de la Plataforma</label>
                         <input type="text" id="editPlatformCatalogName" required placeholder="Ej: MioTV" />
                     </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Cantidad de Perfiles</label>
-                        <input type="number" id="editPlatformCatalogProfiles" required min="1" max="20" />
-                        <small style="color: var(--text-secondary)">Si ya hay cuentas creadas con esta plataforma,
-                            cambiar este número no modifica cuentas existentes, solo las nuevas que crees</small>
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label class="field-label-required">Cantidad de Perfiles</label>
+                            <input type="number" id="editPlatformCatalogProfiles" required min="1" max="20" />
+                        </div>
+                        <div class="form-group">
+                            <label>Ícono (emoji)</label>
+                            <input type="text" id="editPlatformCatalogIcon" maxlength="4" />
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label>Ícono (emoji)</label>
-                        <input type="text" id="editPlatformCatalogIcon" maxlength="4" />
-                    </div>
+                    <small class="form-hint" style="display: block; margin: -12px 0 16px;">Cambiar la cantidad de perfiles solo afecta a las cuentas nuevas que crees.</small>
                     <div class="form-group">
                         <label>Color del Ícono</label>
-                        <input type="color" id="editPlatformCatalogColor" style="height: 50px; padding: 6px;" />
+                        <input type="color" id="editPlatformCatalogColor" class="color-input" />
                     </div>
                     <div class="form-group">
                         <label>Logo (imagen, opcional)</label>
                         <input type="file" id="editPlatformCatalogLogoFile" accept="image/*" onchange="handleEditPlatformLogoChange(this)" />
-                        <div id="editPlatformCatalogLogoPreviewWrap" style="display: none; align-items: center; gap: 10px; margin-top: 8px;">
-                            <img id="editPlatformCatalogLogoPreview" src="" alt="Logo"
-                                style="width: 60px; height: 60px; object-fit: contain; background: #fff; border-radius: 8px; padding: 6px;" />
+                        <div id="editPlatformCatalogLogoPreviewWrap" class="logo-preview-wrap" style="display: none;">
+                            <img id="editPlatformCatalogLogoPreview" src="" alt="Logo" class="logo-preview-img" />
                             <button type="button" class="btn btn-secondary" onclick="removeEditPlatformLogo()" style="padding: 6px 12px; font-size: 12px;">
                                 🗑️ Quitar logo
                             </button>
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label>Precio de Venta por Defecto (opcional)</label>
-                        <input type="number" id="editPlatformCatalogPrice" step="0.01" />
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label>Precio de Venta por Defecto</label>
+                            <input type="number" id="editPlatformCatalogPrice" step="0.01" />
+                        </div>
+                        <div class="form-group">
+                            <label>Costo por Defecto</label>
+                            <input type="number" id="editPlatformCatalogCost" step="0.01" />
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label>Costo por Defecto (opcional)</label>
-                        <input type="number" id="editPlatformCatalogCost" step="0.01" />
-                    </div>
-                    <div style="display: flex; gap: 15px; margin-top: 20px">
+                    <div class="modal-footer-actions">
                         <button type="submit" class="btn btn-primary" style="flex: 2">
                             💾 Guardar Cambios
                         </button>
@@ -412,89 +784,58 @@
         <div id="accountModal" class="modal">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-danger)">📺 Registrar Nueva Cuenta</h2>
-                    <button class="close-btn" onclick="closeModal('accountModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title danger">📺 Registrar Nueva Cuenta</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('accountModal')">&times;</button>
                 </div>
                 <form id="accountForm">
                     <div class="form-group">
                         <label class="field-label-required">Plataforma</label>
                         <select id="accPlatform" required onchange="handlePlatformChange()">
                             <option value="">Selecciona una plataforma...</option>
-                            <option value="Netflix">Netflix</option>
-                            <option value="Disney+">Disney+</option>
-                            <option value="Prime Video">Prime Video</option>
-                            <option value="HBO Max">HBO Max</option>
-                            <option value="YouTube Premium">YouTube Premium</option>
-                            <option value="Universal+">Universal+</option>
-                            <option value="Crunchyroll">Crunchyroll</option>
-                            <option value="Apple TV+">Apple TV+</option>
-                            <option value="Paramount+">Paramount+</option>
                         </select>
-                        <!-- Las plataformas personalizadas del catálogo se agregan acá dinámicamente -->
                     </div>
 
-                    <div class="form-group" id="deviceTypeContainer" style="
-                  display: none;
-                  background: rgba(229, 9, 20, 0.05);
-                  padding: 15px;
-                  border-radius: 10px;
-                  border: 2px solid rgba(229, 9, 20, 0.3);
-                ">
-                        <label class="field-label-required" id="deviceTypeLabel" style="color: #e50914">Tipo/Categoría *</label>
+                    <div class="form-group highlight-panel danger-panel" id="deviceTypeContainer" style="display: none;">
+                        <label class="field-label-required" id="deviceTypeLabel" style="color: #fb7185;">Tipo/Categoría</label>
                         <select id="accDeviceType" required onchange="validateDeviceType()">
                             <option value="">Selecciona el tipo...</option>
                         </select>
-                        <small style="
-                    color: var(--text-secondary);
-                    display: block;
-                    margin-top: 5px;
-                  ">
-                            Obligatorio para esta plataforma. Si tenés varias categorías con el
-                            mismo email, registralas por separado.
+                        <small class="form-hint">
+                            Obligatorio para esta plataforma. Si tenés varias categorías con el mismo email, registralas por separado.
                         </small>
                     </div>
 
-                    <div class="form-group">
-                        <label class="field-label-required">Correo Electrónico</label>
-                        <input type="email" id="accEmail" required placeholder="cuenta@email.com" />
-                    </div>
-
-                    <div class="form-group">
-                        <label class="field-label-required">Contraseña</label>
-                        <input type="text" id="accPassword" required placeholder="Contraseña" />
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label class="field-label-required">Correo Electrónico</label>
+                            <input type="email" id="accEmail" required placeholder="cuenta@email.com" />
+                        </div>
+                        <div class="form-group">
+                            <label class="field-label-required">Contraseña</label>
+                            <input type="text" id="accPassword" required placeholder="Contraseña" />
+                        </div>
                     </div>
 
                     <div class="form-group">
                         <label class="field-label-required">Precio de Venta por Perfil</label>
                         <input type="number" id="accPrice" required step="0.01" placeholder="0.00" />
-                        <small style="color: var(--text-secondary)">Lo que cobras al cliente por cada perfil</small>
+                        <small class="form-hint">Lo que cobras al cliente por cada perfil</small>
                     </div>
 
-                    <div style="
-                  background: rgba(239, 68, 68, 0.05);
-                  padding: 20px;
-                  border-radius: 10px;
-                  border: 2px solid rgba(239, 68, 68, 0.2);
-                  margin-top: 20px;
-                ">
-                        <h4 style="
-                    color: var(--accent-danger);
-                    margin-bottom: 15px;
-                    font-size: 14px;
-                  ">
+                    <div class="highlight-panel danger-panel" style="margin-top: 16px;">
+                        <h4 style="color: var(--accent-danger); margin-bottom: 14px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em;">
                             💳 Datos de tu Pago (Costo)
                         </h4>
-                        <div class="form-group" style="margin-bottom: 15px">
-                            <label class="field-label-required">Costo Mensual Total</label>
-                            <input type="number" id="accCost" required step="0.01" placeholder="0.00" />
-                            <small style="color: var(--text-secondary)">Lo que pagas TÚ mensualmente por esta
-                                cuenta</small>
-                        </div>
-                        <div class="form-group" style="margin: 0">
-                            <label class="field-label-required">Fecha del Próximo Pago</label>
-                            <input type="date" id="accNextPayment" required />
+                        <div class="grid-2">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="field-label-required">Costo Mensual Total</label>
+                                <input type="number" id="accCost" required step="0.01" placeholder="0.00" />
+                                <small class="form-hint">Lo que pagas TÚ mensualmente</small>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="field-label-required">Fecha del Próximo Pago</label>
+                                <input type="date" id="accNextPayment" required />
+                            </div>
                         </div>
                     </div>
 
@@ -509,44 +850,46 @@
         <div id="editAccountModal" class="modal">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-primary)">✏️ Editar Cuenta</h2>
-                    <button class="close-btn" onclick="closeModal('editAccountModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title primary">✏️ Editar Cuenta</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('editAccountModal')">&times;</button>
                 </div>
                 <form id="editAccountForm">
                     <input type="hidden" id="editAccId" />
-                    <div class="form-group">
-                        <label>Plataforma</label>
-                        <input type="text" id="editAccPlatform" readonly
-                            style="background: rgba(255, 255, 255, 0.05)" />
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label>Plataforma</label>
+                            <input type="text" id="editAccPlatform" readonly class="input-readonly" />
+                        </div>
+                        <div class="form-group" id="editDeviceTypeGroup" style="display: none">
+                            <label>Tipo de Dispositivo</label>
+                            <input type="text" id="editAccDeviceType" readonly class="input-readonly" />
+                        </div>
                     </div>
-                    <div class="form-group" id="editDeviceTypeGroup" style="display: none">
-                        <label>Tipo de Dispositivo</label>
-                        <input type="text" id="editAccDeviceType" readonly
-                            style="background: rgba(255, 255, 255, 0.05)" />
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label class="field-label-required">Correo Electrónico</label>
+                            <input type="email" id="editAccEmail" required placeholder="cuenta@email.com" />
+                        </div>
+                        <div class="form-group">
+                            <label class="field-label-required">Contraseña</label>
+                            <input type="text" id="editAccPassword" required placeholder="Contraseña" />
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Correo Electrónico</label>
-                        <input type="email" id="editAccEmail" required placeholder="cuenta@email.com" />
+                    <div class="grid-3">
+                        <div class="form-group">
+                            <label class="field-label-required">Precio / Perfil</label>
+                            <input type="number" id="editAccPrice" required step="0.01" placeholder="0.00" />
+                        </div>
+                        <div class="form-group">
+                            <label class="field-label-required">Costo Mensual</label>
+                            <input type="number" id="editAccCost" required step="0.01" placeholder="0.00" />
+                        </div>
+                        <div class="form-group">
+                            <label class="field-label-required">Próximo Pago</label>
+                            <input type="date" id="editAccNextPayment" required />
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Contraseña</label>
-                        <input type="text" id="editAccPassword" required placeholder="Contraseña" />
-                    </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Precio de Venta por Perfil</label>
-                        <input type="number" id="editAccPrice" required step="0.01" placeholder="0.00" />
-                    </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Costo Mensual</label>
-                        <input type="number" id="editAccCost" required step="0.01" placeholder="0.00" />
-                    </div>
-                    <div class="form-group">
-                        <label class="field-label-required">Próximo Pago</label>
-                        <input type="date" id="editAccNextPayment" required />
-                    </div>
-                    <div style="display: flex; gap: 15px; margin-top: 20px">
+                    <div class="modal-footer-actions">
                         <button type="submit" class="btn btn-primary" style="flex: 2">
                             💾 Guardar Cambios
                         </button>
@@ -560,12 +903,10 @@
 
         <!-- Modal Añadir Cliente -->
         <div id="addClientModal" class="modal">
-            <div class="modal-content" style="max-width: 700px">
+            <div class="modal-content" style="max-width: 720px">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-danger)">➕ Añadir Nuevo Cliente</h2>
-                    <button class="close-btn" onclick="closeModal('addClientModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title danger">➕ Añadir Nuevo Cliente</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('addClientModal')">&times;</button>
                 </div>
                 <form id="clientForm">
                     <div class="grid-2">
@@ -582,67 +923,42 @@
                         <div class="form-group">
                             <label>PIN Personalizado (4 dígitos)</label>
                             <input type="text" id="customPin" maxlength="4" placeholder="Ej: 1234" pattern="\d{4}" />
-                            <small style="color: var(--text-secondary)">Dejar en blanco para generar automático</small>
+                            <small class="form-hint">Dejar en blanco para generar automático</small>
                         </div>
                         <div class="form-group">
                             <label class="field-label-required">Fecha de Pago del Cliente</label>
                             <input type="date" id="clientPaymentDate" required onchange="updateAllDatePreviews()" />
-                            <small style="color: var(--text-secondary)">Fecha en que el cliente realizó el pago
-                                (determina
-                                el
-                                vencimiento mensual)</small>
+                            <small class="form-hint">Determina el vencimiento mensual</small>
                         </div>
                     </div>
 
-                    <div class="info-box">
-                        <strong>💡 Descuentos Disponibles:</strong><br />
-                        • <span class="highlight-danger">10% OFF</span> por contratar 3 meses<br />
-                        • <span class="highlight-danger">10% OFF</span> por 3 plataformas distintas<br />
-                        • <span class="highlight-danger">12% OFF</span> por 4 plataformas distintas<br />
-                        • <span class="highlight-danger">15% OFF</span> por 5 plataformas distintas<br />
-                        • <span class="highlight-danger">18% OFF</span> por 6 plataformas distintas<br />
-                        • <span class="highlight-danger">20% OFF</span> por 7 o más plataformas distintas<br />
-                        <small style="color: var(--text-secondary)">(Solo aplica un descuento, el mayor
-                            beneficio)</small>
-                    </div>
+                    <div class="info-box" id="addClientDiscountInfo"></div>
 
-                    <h3 style="margin: 20px 0 15px 0">
-                        Selecciona Plataformas y Duración:
+                    <div id="addClientPromosBar" class="promo-toggle-strip" style="display: none;"></div>
+
+                    <h3 class="subsection-title" style="margin: 20px 0 14px;">
+                        Selecciona Plataformas y Duración
                     </h3>
                     <div id="platformSelection"></div>
 
                     <div class="summary-box" id="priceSummary" style="display: none">
-                        <h4 style="margin-bottom: 15px">💰 Resumen de Contratación</h4>
+                        <h4 style="margin-bottom: 14px">💰 Resumen de Contratación</h4>
                         <div id="summaryContent"></div>
                     </div>
 
-                    <div style="margin-top: 30px; text-align: center">
-                        <button type="submit" class="btn btn-danger" style="font-size: 16px; padding: 15px 40px">
+                    <div style="margin-top: 24px; text-align: center">
+                        <button type="submit" class="btn btn-danger btn-large" style="width: 100%; justify-content: center;">
                             Registrar Cliente
                         </button>
                     </div>
                 </form>
 
-                <div id="registrationResult" style="display: none; margin-top: 30px">
-                    <div class="card" style="
-                  background: linear-gradient(
-                    135deg,
-                    rgba(239, 68, 68, 0.1),
-                    rgba(59, 130, 246, 0.05)
-                  );
-                  border: 3px solid var(--accent-danger);
-                ">
-                        <h3 style="
-                    text-align: center;
-                    margin-bottom: 20px;
-                    color: var(--accent-danger);
-                  ">
-                            ✅ Registro Exitoso
-                        </h3>
+                <div id="registrationResult" style="display: none; margin-top: 20px">
+                    <div class="result-card">
+                        <h3 class="result-title">✅ Registro Exitoso</h3>
                         <div class="pin-display" id="generatedPin">0000</div>
                         <div id="assignedProfiles" style="margin-top: 20px"></div>
-                        <button class="btn btn-primary" onclick="resetClientForm()"
-                            style="width: 100%; margin-top: 20px">
+                        <button type="button" class="btn btn-primary" onclick="resetClientForm()" style="width: 100%; margin-top: 20px; justify-content: center;">
                             Registrar Otro Cliente
                         </button>
                     </div>
@@ -652,12 +968,10 @@
 
         <!-- Modal Editar Cliente -->
         <div id="editClientModal" class="modal">
-            <div class="modal-content" style="max-width: 700px">
+            <div class="modal-content" style="max-width: 720px">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-primary)">✏️ Editar Cliente</h2>
-                    <button class="close-btn" onclick="closeModal('editClientModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title primary">✏️ Editar Cliente</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('editClientModal')">&times;</button>
                 </div>
                 <form id="editClientForm">
                     <input type="hidden" id="editClientOldPin" />
@@ -674,59 +988,43 @@
                     <div class="grid-2">
                         <div class="form-group">
                             <label class="field-label-required">PIN (4 dígitos)</label>
-                            <input type="text" id="editClientPin" maxlength="4" required pattern="\d{4}"
-                                placeholder="1234" />
-                            <small style="color: var(--text-secondary)">Debe ser único de 4 dígitos</small>
+                            <input type="text" id="editClientPin" maxlength="4" required pattern="\d{4}" placeholder="1234" />
+                            <small class="form-hint">Debe ser único de 4 dígitos</small>
                         </div>
                         <div class="form-group">
                             <label class="field-label-required">Fecha de Pago Original</label>
-                            <input type="date" id="editClientPaymentDate" required
-                                onchange="updateEditDatePreviews()" />
-                            <small style="color: var(--text-secondary)">Fecha del primer pago del cliente (no se usa
-                                para calcular el vencimiento de plataformas nuevas)</small>
+                            <input type="date" id="editClientPaymentDate" required onchange="updateEditDatePreviews()" />
+                            <small class="form-hint">No afecta el vencimiento de plataformas nuevas</small>
                         </div>
                     </div>
 
-                    <h3 style="
-                  margin: 25px 0 15px 0;
-                  padding-top: 20px;
-                  border-top: 2px solid rgba(59, 130, 246, 0.2);
-                ">
-                        📺 Plataformas Contratadas
-                    </h3>
+                    <div id="editClientHistoryBox" class="history-chip-box" style="display: none;"></div>
+
+                    <div class="modal-section-divider">
+                        <h3 class="subsection-title">📺 Plataformas Contratadas</h3>
+                    </div>
                     <div id="editCurrentAssignments"></div>
 
-                    <h3 style="
-                  margin: 30px 0 15px 0;
-                  padding-top: 20px;
-                  border-top: 2px solid rgba(59, 130, 246, 0.2);
-                ">
-                        ➕ Agregar Nuevas Plataformas
-                    </h3>
-
-                    <div class="form-group" style="
-                  background: rgba(16, 185, 129, 0.05);
-                  border: 2px solid rgba(16, 185, 129, 0.3);
-                  border-radius: 10px;
-                  padding: 15px;
-                ">
-                        <label class="field-label-required" style="color: var(--accent-success)">📅 Fecha de Inicio de las
-                            Nuevas Plataformas</label>
-                        <input type="date" id="editNewPlatformsStartDate" required
-                            onchange="updateEditPriceSummary()" />
-                        <small style="color: var(--text-secondary)">El vencimiento de las plataformas que agregues
-                            ahora se calculará desde esta fecha (normalmente, el día en que el cliente paga por
-                            esta nueva contratación)</small>
+                    <div class="modal-section-divider">
+                        <h3 class="subsection-title">➕ Agregar Nuevas Plataformas</h3>
                     </div>
+
+                    <div class="form-group highlight-panel success-panel">
+                        <label class="field-label-required" style="color: var(--accent-success)">📅 Fecha de Inicio de las Nuevas Plataformas</label>
+                        <input type="date" id="editNewPlatformsStartDate" required onchange="onEditNewStartDateChange()" />
+                        <small class="form-hint">El vencimiento de las plataformas que agregues ahora se calculará desde esta fecha.</small>
+                    </div>
+
+                    <div id="editClientPromosBar" class="promo-toggle-strip" style="display: none;"></div>
 
                     <div id="editPlatformSelection"></div>
 
                     <div class="summary-box" id="editPriceSummary" style="display: none">
-                        <h4 style="margin-bottom: 15px">💰 Resumen de Agregados</h4>
+                        <h4 style="margin-bottom: 14px">💰 Resumen de Agregados</h4>
                         <div id="editSummaryContent"></div>
                     </div>
 
-                    <div style="margin-top: 30px; display: flex; gap: 15px">
+                    <div class="modal-footer-actions">
                         <button type="submit" class="btn btn-primary" style="flex: 2">
                             💾 Guardar Cambios
                         </button>
@@ -736,26 +1034,12 @@
                     </div>
                 </form>
 
-                <div id="editRegistrationResult" style="display: none; margin-top: 30px">
-                    <div class="card" style="
-                  background: linear-gradient(
-                    135deg,
-                    rgba(59, 130, 246, 0.1),
-                    rgba(239, 68, 68, 0.05)
-                  );
-                  border: 3px solid var(--accent-primary);
-                ">
-                        <h3 style="
-                    text-align: center;
-                    margin-bottom: 20px;
-                    color: var(--accent-primary);
-                  ">
-                            ✅ Actualización Exitosa
-                        </h3>
+                <div id="editRegistrationResult" style="display: none; margin-top: 20px">
+                    <div class="result-card primary-result">
+                        <h3 class="result-title" style="color: var(--accent-primary);">✅ Actualización Exitosa</h3>
                         <div class="pin-display" id="editGeneratedPin">0000</div>
                         <div id="editAssignedProfiles" style="margin-top: 20px"></div>
-                        <button class="btn btn-primary" onclick="closeModal('editClientModal')"
-                            style="width: 100%; margin-top: 20px">
+                        <button type="button" class="btn btn-primary" onclick="closeModal('editClientModal')" style="width: 100%; margin-top: 20px; justify-content: center;">
                             Cerrar
                         </button>
                     </div>
@@ -763,150 +1047,68 @@
             </div>
         </div>
 
-        <!-- Modal Ver Detalles del Cliente -->
-        <div id="viewClientModal" class="modal">
-            <div class="modal-content" style="max-width: 600px">
-                <div class="modal-header">
-                    <h2 style="color: var(--accent-primary)">👁️ Detalles del Cliente</h2>
-                    <button class="close-btn" onclick="closeModal('viewClientModal')">
-                        &times;
-                    </button>
-                </div>
-
-                <div class="client-header-info">
-                    <div class="client-name-large" id="viewClientName">
-                        Nombre del Cliente
-                    </div>
-                    <div class="client-pin-large" id="viewClientPin">0000</div>
-                </div>
-
-                <div class="summary-box" style="margin-bottom: 20px">
-                    <div class="detail-row">
-                        <span class="detail-label">💰 Total Pagado</span>
-                        <span class="detail-value" id="viewClientTotalPaid"
-                            style="color: var(--accent-success)">$0.00</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">📅 Fecha de Pago</span>
-                        <span class="detail-value" id="viewClientPaymentDate">-</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">📊 Estado</span>
-                        <span class="detail-value" id="viewClientStatus"
-                            style="color: var(--accent-success)">Activo</span>
-                    </div>
-                </div>
-
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                    <h3 style="color: var(--accent-primary); font-size: 16px; margin: 0;">
-                        📺 Plataformas Contratadas
-                    </h3>
-                    <button class="btn btn-secondary" onclick="copyAllClientCredentials()" style="padding: 6px 12px; font-size: 12px;">
-                        📋 Copiar Todo
-                    </button>
-                </div>
-                <div id="viewClientPlatforms"></div>
-
-                <div style="margin-top: 25px; display: flex; gap: 10px">
-                    <button class="btn btn-primary" onclick="
-                  closeModal('viewClientModal');
-                  editClient(currentViewPin);
-                " style="flex: 1">
-                        ✏️ Editar Cliente
-                    </button>
-                    <button class="btn btn-warning" onclick="
-                  closeModal('viewClientModal');
-                  renewClient(currentViewPin);
-                " style="flex: 1">
-                        🔄 Renovar
-                    </button>
-                    <button class="btn btn-secondary" onclick="closeModal('viewClientModal')" style="flex: 1">
-                        Cerrar
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Modal Renovar Suscripción -->
-        <!-- Modal Renovar Suscripción -->
+        <!-- Modal Renovar / Reactivar Suscripción -->
         <div id="renewClientModal" class="modal">
             <div class="modal-content" style="max-width: 640px">
                 <div class="modal-header">
-                    <h2 style="color: var(--warning)">🔄 Renovar Suscripción</h2>
-                    <button class="close-btn" onclick="closeModal('renewClientModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title warning" id="renewModalTitle">🔄 Renovar Suscripción</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('renewClientModal')">&times;</button>
                 </div>
 
                 <div class="client-header-info">
-                    <div class="client-name-large" id="renewClientName">
-                        Nombre del Cliente
-                    </div>
-                    <div style="
-                  font-family: monospace;
-                  font-size: 20px;
-                  color: var(--accent-danger);
-                  font-weight: 700;
-                  margin-top: 5px;
-                ">
+                    <div class="client-name-large" id="renewClientName">Nombre del Cliente</div>
+                    <div class="renew-pin-tag">
                         PIN: <span id="renewClientPin">0000</span>
                     </div>
                 </div>
 
-                <div class="info-box" style="margin-bottom: 20px">
+                <div class="info-box" style="margin-bottom: 16px">
                     <strong>📅 Vencimiento de referencia:</strong>
                     <span id="renewCurrentExpiry" class="date-display">-</span><br />
-                    <small style="color: var(--text-secondary)">Es la fecha que ya tenían las plataformas tildadas
-                        para renovar. No se mueve por el día en que el cliente efectivamente pague.</small>
+                    <small class="form-hint">Es la fecha que ya tenían las plataformas tildadas para renovar (o hoy si el cliente se está reactivando).</small>
                 </div>
 
-                <h3 style="margin-bottom: 12px; color: var(--accent-primary); font-size: 16px;">
-                    📺 Plataformas Actuales
-                </h3>
-                <small style="color: var(--text-secondary); display: block; margin-bottom: 10px;">Tildá las que el
-                    cliente renueva ahora</small>
+                <div id="renewPromosBar" class="promo-toggle-strip" style="display: none;"></div>
+
+                <h3 class="subsection-title" style="margin-bottom: 6px;">📺 Plataformas Actuales</h3>
+                <small class="form-hint" style="display: block; margin-bottom: 10px;">Tildá las que el cliente renueva ahora</small>
                 <div id="renewExistingList"></div>
 
-                <h3 style="margin: 22px 0 12px 0; color: var(--accent-success); font-size: 16px;">
-                    ➕ Agregar Nuevas
-                </h3>
-                <small style="color: var(--text-secondary); display: block; margin-bottom: 10px;">Tildá si además
-                    contrata alguna plataforma nueva (queda con la misma fecha que las de arriba)</small>
+                <h3 class="subsection-title" style="margin: 22px 0 6px; color: var(--accent-success);">➕ Agregar Nuevas</h3>
+                <small class="form-hint" style="display: block; margin-bottom: 10px;">Tildá si además contrata alguna plataforma nueva</small>
                 <div id="renewAddList"></div>
 
-                <h3 style="
-                margin: 25px 0 15px 0;
-                color: var(--accent-primary);
-                font-size: 16px;
-              ">
-                    Duración (aplica a todo lo tildado):
+                <h3 class="subsection-title" style="margin: 22px 0 12px;">
+                    Duración (aplica a todo lo tildado)
                 </h3>
 
-                <div class="renewal-option" onclick="selectRenewalMonths(1)" id="renewOption1">
-                    <div class="renewal-months">1 Mes</div>
-                    <div class="renewal-price">Posible descuento por cantidad</div>
+                <div class="renewal-options-grid">
+                    <div class="renewal-option" onclick="selectRenewalMonths(1)" id="renewOption1">
+                        <div class="renewal-months">1 Mes</div>
+                        <div class="renewal-price">Desc. por cantidad / promos</div>
+                    </div>
+
+                    <div class="renewal-option" onclick="selectRenewalMonths(2)" id="renewOption2">
+                        <div class="renewal-months">2 Meses</div>
+                        <div class="renewal-price">Precio estándar</div>
+                    </div>
+
+                    <div class="renewal-option" onclick="selectRenewalMonths(3)" id="renewOption3">
+                        <div class="renewal-months">3 Meses</div>
+                        <div class="renewal-price" id="renewOption3Label">Ahorra 10%</div>
+                        <span class="renewal-discount">TRIMESTRAL</span>
+                    </div>
                 </div>
 
-                <div class="renewal-option" onclick="selectRenewalMonths(2)" id="renewOption2">
-                    <div class="renewal-months">2 Meses</div>
-                    <div class="renewal-price">Sin descuento</div>
-                </div>
-
-                <div class="renewal-option" onclick="selectRenewalMonths(3)" id="renewOption3">
-                    <div class="renewal-months">3 Meses</div>
-                    <div class="renewal-price">Ahorra 10%</div>
-                    <span class="renewal-discount">MEJOR OPCIÓN</span>
-                </div>
-
-                <input type="hidden" id="selectedRenewalMonths" value="" />
+                <input type="hidden" id="selectedRenewalMonths" value="1" />
 
                 <div class="summary-box" id="renewalSummary" style="display: none; margin-top: 20px"></div>
 
-                <div style="margin-top: 25px; display: flex; gap: 10px">
-                    <button class="btn btn-warning" onclick="confirmRenewal()" style="flex: 2; font-size: 16px">
+                <div class="modal-footer-actions">
+                    <button type="button" class="btn btn-warning" onclick="confirmRenewal()" style="flex: 2; font-size: 15px;">
                         ✅ Confirmar Renovación
                     </button>
-                    <button class="btn btn-secondary" onclick="closeModal('renewClientModal')" style="flex: 1">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('renewClientModal')" style="flex: 1">
                         Cancelar
                     </button>
                 </div>
@@ -914,19 +1116,16 @@
         </div>
 
         <!-- Modal Cambiar Fecha de Vencimiento (corrección manual) -->
-        <div id="changeExpiryModal" class="modal">
-            <div class="modal-content" style="max-width: 420px">
+        <div id="changeExpiryModal" class="modal modal-nested">
+            <div class="modal-content" style="max-width: 440px">
                 <div class="modal-header">
-                    <h2 style="color: var(--accent-primary)">📅 Cambiar Fecha de Vencimiento</h2>
-                    <button class="close-btn" onclick="closeModal('changeExpiryModal')">
-                        &times;
-                    </button>
+                    <h2 class="modal-title primary">📅 Cambiar Fecha de Vencimiento</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('changeExpiryModal')">&times;</button>
                 </div>
 
                 <div class="info-box" style="margin-bottom: 20px">
                     <strong id="changeExpiryPlatformLabel">Plataforma</strong><br />
-                    <small style="color: var(--text-secondary)">Usá esto solo para corregir una fecha mal cargada.
-                        No recalcula precios ni cobra nada.</small>
+                    <small class="form-hint">Usá esto solo para corregir una fecha mal cargada. No recalcula precios ni cobra nada.</small>
                 </div>
 
                 <div class="form-group">
@@ -934,18 +1133,16 @@
                     <input type="date" id="changeExpiryDateInput" required />
                 </div>
 
-                <div class="form-group" style="display: flex; align-items: center; gap: 10px">
-                    <input type="checkbox" id="changeExpiryApplyAll"
-                        style="width: 20px; height: 20px; accent-color: var(--accent-primary);" />
-                    <label for="changeExpiryApplyAll" style="margin: 0; cursor: pointer;">Aplicar esta fecha a
-                        todas las plataformas de este cliente</label>
-                </div>
+                <label class="checkbox-card" for="changeExpiryApplyAll">
+                    <input type="checkbox" id="changeExpiryApplyAll" />
+                    <span>Aplicar esta fecha a todas las plataformas de este cliente</span>
+                </label>
 
-                <div style="margin-top: 25px; display: flex; gap: 10px">
-                    <button class="btn btn-primary" onclick="confirmChangeExpiryDate()" style="flex: 2">
+                <div class="modal-footer-actions">
+                    <button type="button" class="btn btn-primary" onclick="confirmChangeExpiryDate()" style="flex: 2">
                         💾 Guardar Fecha
                     </button>
-                    <button class="btn btn-secondary" onclick="closeModal('changeExpiryModal')" style="flex: 1">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('changeExpiryModal')" style="flex: 1">
                         Cancelar
                     </button>
                 </div>
@@ -953,7 +1150,6 @@
         </div>
     </div>
 
-    <!-- REEMPLAZA TODO EL SCRIPT ACTUAL CON ESTO -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
