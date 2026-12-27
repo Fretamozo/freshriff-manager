@@ -84,7 +84,7 @@ let PLATFORM_CONFIG = {
     Netflix: { icon: "🎬", color: "netflix", hasSubtypes: true, subtypes: { "Smart TV": { profiles: 3 }, "Móvil/PC": { profiles: 4 } } },
     "Disney+": { icon: "✨", color: "disney", hasSubtypes: true, subtypes: { "Smart": { profiles: 2 }, "Común": { profiles: 6 } } },
     "Prime Video": { icon: "📦", color: "prime", hasSubtypes: false, profiles: 6 },
-    "HBO Max": { icon: "🎭", color: "hbo", hasSubtypes: false, profiles: 5 },
+    "HBO Max": { icon: "🎭", color: "hbo", hasSubtypes: true, subtypes: { "Smart": { profiles: 2 }, "Común": { profiles: 4 } } },
     "YouTube Premium": { icon: "▶️", color: "youtube", hasSubtypes: false, profiles: 5 },
     "Universal+": { icon: "🌍", color: "universal", hasSubtypes: false, profiles: 5 },
     "Crunchyroll": { icon: "🍥", color: "crunchyroll", hasSubtypes: false, profiles: 5 },
@@ -92,9 +92,38 @@ let PLATFORM_CONFIG = {
     "Paramount+": { icon: "⛰️", color: "paramount", hasSubtypes: false, profiles: 6 },
 };
 
-const WILDCARD_CONFIG = {
-    Netflix: { "Smart TV": 1, "Móvil/PC": 0 },
-    "Disney+": { "Smart": 1, "Común": 1 },
+// Configuración unificada de plataformas híbridas:
+// - baseCommonFixed: perfiles comunes fijos incluidos en el costo base
+// - baseWildcards: comodines incluidos en el costo base ($0 extra, movibles entre Común y Smart)
+// - extraSmart: miembros extra opcionales (solo Smart, suman extraCost al ocuparse)
+const HYBRID_CONFIG = {
+    Netflix: {
+        commonSubtype: "Móvil/PC",
+        smartSubtype: "Smart TV",
+        baseCommonFixed: 4,
+        baseWildcards: 1,
+        extraSmart: 2,
+        initialCommonWildcards: 0,
+        initialSmartWildcards: 1,
+    },
+    "Disney+": {
+        commonSubtype: "Común",
+        smartSubtype: "Smart",
+        baseCommonFixed: 5,
+        baseWildcards: 2,
+        extraSmart: 1,
+        initialCommonWildcards: 1,
+        initialSmartWildcards: 1,
+    },
+    "HBO Max": {
+        commonSubtype: "Común",
+        smartSubtype: "Smart",
+        baseCommonFixed: 4,
+        baseWildcards: 1,
+        extraSmart: 1,
+        initialCommonWildcards: 0,
+        initialSmartWildcards: 1,
+    },
 };
 
 const BUILTIN_PLATFORM_NAMES = Object.keys(PLATFORM_CONFIG);
@@ -107,12 +136,414 @@ function getPlatformConfig(platform) {
     return PLATFORM_CONFIG[platform] || { icon: "📺", color: "custom-platform", hasSubtypes: false, profiles: 5 };
 }
 
+function getHybridConfig(platform) {
+    return HYBRID_CONFIG[platform] || null;
+}
+
+function isSmartSubtype(platform, deviceType) {
+    const cfg = getHybridConfig(platform);
+    return !!(cfg && cfg.smartSubtype === deviceType);
+}
+
+function isCommonSubtype(platform, deviceType) {
+    const cfg = getHybridConfig(platform);
+    return !!(cfg && cfg.commonSubtype === deviceType);
+}
+
 function getWildcardCountFor(platform, deviceType) {
-    return (WILDCARD_CONFIG[platform] && WILDCARD_CONFIG[platform][deviceType]) || 0;
+    const cfg = getHybridConfig(platform);
+    if (!cfg) return 0;
+    if (deviceType === cfg.smartSubtype) return cfg.initialSmartWildcards;
+    if (deviceType === cfg.commonSubtype) return cfg.initialCommonWildcards;
+    return 0;
+}
+
+function getExtraCountFor(platform, deviceType) {
+    const cfg = getHybridConfig(platform);
+    if (!cfg || deviceType !== cfg.smartSubtype) return 0;
+    return cfg.extraSmart;
+}
+
+function createInitialProfilesFor(platform, deviceType) {
+    const cfg = getHybridConfig(platform);
+    if (cfg && deviceType === cfg.smartSubtype) {
+        const baseW = cfg.initialSmartWildcards;
+        const extras = cfg.extraSmart;
+        const total = baseW + extras;
+        return Array(total).fill(null).map((_, i) => ({
+            number: i + 1,
+            occupied: false,
+            clientId: null,
+            expiryDate: null,
+            blocked: false,
+            wildcard: i < baseW,
+            isExtra: i >= baseW,
+        }));
+    }
+    if (cfg && deviceType === cfg.commonSubtype) {
+        const fixed = cfg.baseCommonFixed;
+        const baseW = cfg.initialCommonWildcards;
+        const total = fixed + baseW;
+        return Array(total).fill(null).map((_, i) => ({
+            number: i + 1,
+            occupied: false,
+            clientId: null,
+            expiryDate: null,
+            blocked: false,
+            wildcard: i >= fixed,
+            isExtra: false,
+        }));
+    }
+    const maxProfiles = getPlatformConfig(platform).profiles || 5;
+    return Array(maxProfiles).fill(null).map((_, i) => ({
+        number: i + 1,
+        occupied: false,
+        clientId: null,
+        expiryDate: null,
+        blocked: false,
+        wildcard: false,
+        isExtra: false,
+    }));
+}
+
+function getPairedHybridAccount(account) {
+    if (!account || !platformHasSubtypes(account.platform)) return null;
+    const cfg = getHybridConfig(account.platform);
+    if (!cfg) return null;
+    const otherType = account.deviceType === cfg.smartSubtype ? cfg.commonSubtype : cfg.smartSubtype;
+    const baseKey = getAccountBaseEmail(account);
+    return (appData.accounts || []).find(
+        (a) => a.id !== account.id && a.platform === account.platform && a.deviceType === otherType && getAccountBaseEmail(a) === baseKey
+    ) || null;
+}
+
+// Solo los Miembros Extra ocupados (profile.isExtra && profile.occupied) suman costo extra.
+// El Comodín base (!isExtra) siempre forma parte del costo de la cuenta base ($0 extra), tanto si se usa en Común como en Smart.
+function getAccountOccupiedExtras(account) {
+    if (!account || !isSmartSubtype(account.platform, account.deviceType)) return 0;
+    return (account.profiles || []).filter((p) => p.isExtra && p.occupied).length;
+}
+
+function getAccountTotalExtras(account) {
+    return (account && account.profiles ? account.profiles : []).filter((p) => p.isExtra).length;
+}
+
+function getAccountExtraCostUnit(account) {
+    return Number((account && account.extraCost) || 0);
+}
+
+function getAccountMonthlyCost(account) {
+    if (!account) return 0;
+    const base = Number(account.cost || 0);
+    const occupiedExtras = getAccountOccupiedExtras(account);
+    const extraUnit = getAccountExtraCostUnit(account);
+    return base + occupiedExtras * extraUnit;
+}
+
+function getSellableProfilesOrdered(account) {
+    return (account && account.profiles ? account.profiles : [])
+        .filter(isProfileSellable)
+        .sort((a, b) => {
+            const aExtra = a.isExtra ? 1 : 0;
+            const bExtra = b.isExtra ? 1 : 0;
+            if (aExtra !== bExtra) return aExtra - bExtra;
+            const aWild = a.wildcard ? 1 : 0;
+            const bWild = b.wildcard ? 1 : 0;
+            if (aWild !== bWild) return aWild - bWild;
+            return a.number - b.number;
+        });
+}
+
+function countSellableByPreference(accounts, slotPreference) {
+    const pref = slotPreference || "auto";
+    let count = 0;
+    (accounts || []).forEach((acc) => {
+        (acc.profiles || []).forEach((p) => {
+            if (!isProfileSellable(p)) return;
+            if (pref === "base" && p.isExtra) return;
+            if (pref === "extra" && !p.isExtra) return;
+            count++;
+        });
+    });
+    return count;
+}
+
+// Elige cupos respetando preferencia:
+// - "auto" (default): Comodín/base primero ($0 extra), luego Miembros Extra
+// - "base": solo perfiles base / Comodín (!isExtra)
+// - "extra": solo Miembros Extra (isExtra)
+function pickSellableSlotsAcrossAccounts(accounts, quantity, slotPreference) {
+    const picked = [];
+    if (!accounts || quantity <= 0) return picked;
+    const pref = slotPreference || "auto";
+
+    if (pref !== "extra") {
+        for (const acc of accounts) {
+            if (picked.length >= quantity) break;
+            const baseSlots = getSellableProfilesOrdered(acc).filter((p) => !p.isExtra);
+            for (const profile of baseSlots) {
+                if (picked.length >= quantity) break;
+                picked.push({ account: acc, profile });
+            }
+        }
+    }
+
+    if (pref !== "base") {
+        for (const acc of accounts) {
+            if (picked.length >= quantity) break;
+            const extraSlots = getSellableProfilesOrdered(acc).filter((p) => p.isExtra);
+            for (const profile of extraSlots) {
+                if (picked.length >= quantity) break;
+                picked.push({ account: acc, profile });
+            }
+        }
+    }
+
+    return picked;
+}
+
+function estimateExtrasConsumed(accounts, quantity, slotPreference) {
+    const slots = pickSellableSlotsAcrossAccounts(accounts, quantity, slotPreference);
+    let extraCount = 0;
+    let extraCostTotal = 0;
+    slots.forEach(({ account, profile }) => {
+        if (profile.isExtra) {
+            extraCount++;
+            extraCostTotal += getAccountExtraCostUnit(account);
+        }
+    });
+    return { extraCount, extraCostTotal };
+}
+
+function buildSmartSlotPrefSelectorHtml(accounts, extraClass, onChangeExpr) {
+    if (!accounts || accounts.length === 0) return "";
+    const first = accounts[0];
+    if (!isSmartSubtype(first.platform, first.deviceType)) return "";
+    const freeBase = countSellableByPreference(accounts, "base");
+    const freeExtra = countSellableByPreference(accounts, "extra");
+    if (freeBase === 0 || freeExtra === 0) return "";
+
+    const extraUnit = Math.max(...accounts.map((a) => getAccountExtraCostUnit(a)), 0);
+    const extraPriceTag = extraUnit > 0 ? ` • +$${extraUnit.toFixed(0)}/m` : "";
+    return `
+        <div class="form-group" style="margin-bottom: 12px;">
+            <label style="font-size: 12px; color: var(--text-secondary);">🎯 ¿Comodín base o Miembro Extra?</label>
+            <select class="${extraClass}" onchange="${onChangeExpr}">
+                <option value="auto">Automático (🔀 Comodín base primero — ${freeBase} comodín / ${freeExtra} extra)</option>
+                <option value="base">🔀 Comodín base (siempre correo base • $0 extra — ${freeBase} libre${freeBase === 1 ? "" : "s"})</option>
+                <option value="extra">➕ Miembro Extra (correo/clave editables${extraPriceTag} — ${freeExtra} libre${freeExtra === 1 ? "" : "s"})</option>
+            </select>
+        </div>
+    `;
+}
+
+function formatAvailableBreakdown(accounts) {
+    let freeBase = 0;
+    let freeExtra = 0;
+    let totalExtras = 0;
+    (accounts || []).forEach((acc) => {
+        (acc.profiles || []).forEach((p) => {
+            if (p.isExtra) totalExtras++;
+            if (!isProfileSellable(p)) return;
+            if (p.isExtra) freeExtra++;
+            else freeBase++;
+        });
+    });
+    const totalFree = freeBase + freeExtra;
+    if (totalExtras === 0 || freeExtra === 0) {
+        return `${totalFree} disponibles`;
+    }
+    if (freeBase === 0) {
+        return `${totalFree} disponibles (solo ➕ extra)`;
+    }
+    return `${totalFree} disponibles (${freeBase} base + ${freeExtra} ➕ extra)`;
 }
 
 function platformHasSubtypes(platform) {
     return !!(PLATFORM_CONFIG[platform] && PLATFORM_CONFIG[platform].hasSubtypes);
+}
+
+function getAccountBaseEmailDisplay(account) {
+    if (!account) return "";
+    return (account.baseEmail || account.email || "").trim();
+}
+
+function getAccountBaseEmail(account) {
+    return getAccountBaseEmailDisplay(account).toLowerCase();
+}
+
+function createBaseOnlyProfilesFor(platform) {
+    const cfg = getHybridConfig(platform);
+    if (!cfg) return createInitialProfilesFor(platform, "Todos");
+    const total = cfg.baseCommonFixed + cfg.baseWildcards;
+    return Array(total).fill(null).map((_, i) => ({
+        number: i + 1,
+        occupied: false,
+        clientId: null,
+        expiryDate: null,
+        blocked: false,
+        wildcard: i >= cfg.baseCommonFixed,
+        isExtra: false,
+    }));
+}
+
+function getSavedSmartPricing(platform) {
+    const cfg = getHybridConfig(platform);
+    if (!cfg) return null;
+
+    const def = getPlatformDefaults(platform, cfg.smartSubtype);
+    if (def && def.price != null && !isNaN(Number(def.price))) {
+        return {
+            price: Number(def.price),
+            extraCost: def.extraCost != null && !isNaN(Number(def.extraCost)) ? Number(def.extraCost) : 0,
+        };
+    }
+
+    const existingSmart = (appData.accounts || []).find(
+        (a) => a.platform === platform && a.deviceType === cfg.smartSubtype
+    );
+    if (existingSmart) {
+        return {
+            price: Number(existingSmart.pricePerProfile || 0),
+            extraCost: Number(existingSmart.extraCost || 0),
+        };
+    }
+
+    return null;
+}
+
+function compareAccountsAlphabetically(platformA, emailA, platformB, emailB) {
+    const platCmp = String(platformA || "").localeCompare(String(platformB || ""), "es", { sensitivity: "base" });
+    if (platCmp !== 0) return platCmp;
+    return String(emailA || "").localeCompare(String(emailB || ""), "es", { sensitivity: "base" });
+}
+
+function isAssignmentClientManagedPassword(ass) {
+    if (!ass) return false;
+    return !!(ass.clientManagesPassword || (ass.credentialOwner === "client_email" && !(ass.password && String(ass.password).trim())));
+}
+
+function getBaseCredentialsForAccount(account) {
+    if (!account) return { email: "", password: "" };
+    if (isSmartSubtype(account.platform, account.deviceType)) {
+        const commonAcc = getPairedHybridAccount(account);
+        if (commonAcc) {
+            return {
+                email: (commonAcc.email || account.baseEmail || account.email || "").trim(),
+                password: commonAcc.password || account.password || "",
+            };
+        }
+    }
+    return {
+        email: (account.baseEmail || account.email || "").trim(),
+        password: account.password || "",
+    };
+}
+
+function isAssignmentExtraProfile(client, ass) {
+    if (!ass) return false;
+    const found = client ? findAssignedProfile(client, ass) : null;
+    if (found && found.profile) return !!found.profile.isExtra;
+    return !!ass.isExtraProfile;
+}
+
+// Solo los perfiles ➕ Miembro Extra pueden cambiar su correo y contraseña; el 🔀 Comodín siempre usa el correo base.
+function isAssignmentEditableSmartOrExtra(client, ass) {
+    return isAssignmentExtraProfile(client, ass);
+}
+
+function getEffectiveProfileCredentials(account, profile) {
+    const baseCreds = getBaseCredentialsForAccount(account);
+    const baseEmail = baseCreds.email;
+    const baseEmailLower = baseEmail.toLowerCase();
+
+    // ÚNICAMENTE los Miembros Extra (profile.isExtra) admiten correo/contraseña distintos de la cuenta base
+    if (profile && profile.isExtra && profile.customEmail && profile.customEmail.trim()) {
+        const email = profile.customEmail.trim();
+        const usesDifferentEmail = email.toLowerCase() !== baseEmailLower;
+        const ownerType = usesDifferentEmail ? (profile.customCredOwner || "other_gmail") : "base";
+        const rawPass = profile.customPassword !== undefined && profile.customPassword !== null ? String(profile.customPassword) : "";
+        const clientManagesPassword = ownerType === "client_email" && (!!profile.clientManagesPassword || !rawPass.trim());
+        return {
+            email,
+            password: clientManagesPassword ? "" : rawPass,
+            usesDifferentEmail,
+            ownerType,
+            clientManagesPassword,
+            baseEmail,
+        };
+    }
+
+    // Comodín y perfiles base: SIEMPRE heredan correo y contraseña de la cuenta base
+    return {
+        email: baseEmail,
+        password: baseCreds.password,
+        usesDifferentEmail: false,
+        ownerType: "base",
+        clientManagesPassword: false,
+        baseEmail,
+    };
+}
+
+function releaseProfileSlot(profile) {
+    if (!profile) return;
+    profile.occupied = false;
+    profile.clientId = null;
+    profile.expiryDate = null;
+    if (profile.customCredOwner === "client_email") {
+        delete profile.customEmail;
+        delete profile.customPassword;
+        delete profile.customCredOwner;
+        delete profile.clientManagesPassword;
+    }
+}
+
+function buildAssignmentForProfile(account, profile, meta) {
+    const creds = getEffectiveProfileCredentials(account, profile);
+    return {
+        platform: meta.platform,
+        deviceType: meta.deviceType,
+        accountId: account.id,
+        baseAccountEmail: creds.baseEmail,
+        accountEmail: creds.email,
+        password: creds.password,
+        usesDifferentEmail: creds.usesDifferentEmail,
+        credentialOwner: creds.ownerType,
+        clientManagesPassword: creds.clientManagesPassword,
+        isExtraProfile: !!(profile && profile.isExtra),
+        profileNumber: profile.number,
+        durationMonths: meta.durationMonths,
+        durationDays: meta.durationDays,
+        startDate: meta.startDate,
+        expiryDate: meta.expiryDate,
+    };
+}
+
+function syncClientAssignmentWithProfile(account, profile) {
+    if (!account || !profile || !profile.occupied || !profile.clientId) return;
+    const client = (appData.clients || []).find((c) => c.pin === profile.clientId);
+    if (!client || !Array.isArray(client.assignments)) return;
+
+    const creds = getEffectiveProfileCredentials(account, profile);
+    const ass = client.assignments.find((a) => {
+        if (a.platform !== account.platform) return false;
+        if (platformHasSubtypes(account.platform) && a.deviceType !== account.deviceType) return false;
+        if (a.profileNumber !== profile.number) return false;
+        if (a.accountId && a.accountId === account.id) return true;
+        const aBase = (a.baseAccountEmail || a.accountEmail || "").trim().toLowerCase();
+        return aBase === getAccountBaseEmail(account) || (a.accountEmail || "").trim().toLowerCase() === (account.email || "").trim().toLowerCase();
+    });
+
+    if (ass) {
+        ass.accountId = account.id;
+        ass.baseAccountEmail = creds.baseEmail;
+        ass.accountEmail = creds.email;
+        ass.password = creds.password;
+        ass.usesDifferentEmail = creds.usesDifferentEmail;
+        ass.credentialOwner = creds.ownerType;
+        ass.clientManagesPassword = creds.clientManagesPassword;
+        ass.isExtraProfile = !!profile.isExtra;
+    }
 }
 
 function getVisibleBuiltinPlatformNames() {
@@ -1190,25 +1621,192 @@ function migrateUnknownPlatforms() {
     return true;
 }
 
-function migrateWildcardProfiles() {
+function migrateHboMaxToSubtypes() {
     let changed = false;
+    const cfg = getHybridConfig("HBO Max");
+    if (!cfg) return false;
+
+    const legacyAccounts = (appData.accounts || []).filter(
+        (acc) => acc.platform === "HBO Max" && acc.deviceType !== cfg.smartSubtype && acc.deviceType !== cfg.commonSubtype
+    );
+
+    legacyAccounts.forEach((acc) => {
+        acc.deviceType = cfg.commonSubtype;
+        if (!acc.baseEmail) acc.baseEmail = acc.email;
+        changed = true;
+
+        (appData.clients || []).forEach((client) => {
+            (client.assignments || []).forEach((ass) => {
+                if (
+                    ass.platform === "HBO Max" &&
+                    ass.accountEmail === acc.email &&
+                    ass.deviceType !== cfg.smartSubtype &&
+                    ass.deviceType !== cfg.commonSubtype
+                ) {
+                    ass.deviceType = cfg.commonSubtype;
+                    if (!ass.baseAccountEmail) ass.baseAccountEmail = acc.email;
+                }
+            });
+        });
+    });
+
+    (appData.clients || []).forEach((client) => {
+        (client.assignments || []).forEach((ass) => {
+            if (ass.platform === "HBO Max" && ass.deviceType !== cfg.smartSubtype && ass.deviceType !== cfg.commonSubtype) {
+                ass.deviceType = cfg.commonSubtype;
+                changed = true;
+            }
+        });
+    });
+
+    if (appData.platformDefaults && appData.platformDefaults["HBO Max"] && !appData.platformDefaults["HBO Max::Común"]) {
+        appData.platformDefaults["HBO Max::Común"] = { ...appData.platformDefaults["HBO Max"] };
+        changed = true;
+    }
+
+    return changed;
+}
+
+function migrateWildcardProfiles() {
+    let changed = migrateHboMaxToSubtypes();
 
     (appData.accounts || []).forEach((account) => {
-        if (!platformHasSubtypes(account.platform)) return;
-        const target = getWildcardCountFor(account.platform, account.deviceType);
-        if (target === 0) return;
-
-        const current = account.profiles.filter((p) => p.wildcard).length;
-        if (current >= target) return;
-
-        const needed = target - current;
-        const candidates = [...account.profiles.filter((p) => !p.wildcard)]
-            .sort((a, b) => (a.occupied === b.occupied ? 0 : a.occupied ? 1 : -1));
-
-        candidates.slice(0, needed).forEach((p) => {
-            p.wildcard = true;
+        if (!account.baseEmail && account.email) {
+            account.baseEmail = account.email;
             changed = true;
-        });
+        }
+    });
+
+    // Agrupar cuentas híbridas por (plataforma, baseEmail) para validar comodines a nivel de PAR
+    const pairMap = new Map();
+    (appData.accounts || []).forEach((account) => {
+        const cfg = getHybridConfig(account.platform);
+        if (!cfg) return;
+        const key = `${account.platform}::${getAccountBaseEmail(account)}`;
+        if (!pairMap.has(key)) {
+            pairMap.set(key, { platform: account.platform, cfg, commonAcc: null, smartAcc: null });
+        }
+        const pair = pairMap.get(key);
+        if (account.deviceType === cfg.commonSubtype) pair.commonAcc = account;
+        else if (account.deviceType === cfg.smartSubtype) pair.smartAcc = account;
+    });
+
+    pairMap.forEach(({ platform, cfg, commonAcc, smartAcc }) => {
+        if (commonAcc) {
+            (commonAcc.profiles || []).forEach((p) => {
+                if (p.isExtra) {
+                    p.isExtra = false;
+                    changed = true;
+                }
+            });
+        }
+
+        if (smartAcc && smartAcc.extraCost === undefined) {
+            const def = getPlatformDefaults(platform, cfg.smartSubtype);
+            smartAcc.extraCost = def && def.extraCost != null ? Number(def.extraCost) : 0;
+            changed = true;
+        }
+
+        if (smartAcc) {
+            (smartAcc.profiles || []).forEach((p) => {
+                if (p.wildcard && p.isExtra) {
+                    p.isExtra = false;
+                    changed = true;
+                }
+            });
+        }
+
+        const commonWildcards = commonAcc ? commonAcc.profiles.filter((p) => p.wildcard).length : 0;
+        const smartWildcards = smartAcc ? smartAcc.profiles.filter((p) => p.wildcard).length : 0;
+        let totalWildcards = commonWildcards + smartWildcards;
+
+        if (totalWildcards < cfg.baseWildcards) {
+            if (smartAcc && smartWildcards < cfg.initialSmartWildcards && smartAcc.profiles.length > cfg.extraSmart) {
+                const room = Math.min(
+                    cfg.initialSmartWildcards - smartWildcards,
+                    cfg.baseWildcards - totalWildcards,
+                    smartAcc.profiles.length - cfg.extraSmart - smartWildcards
+                );
+                if (room > 0) {
+                    const cands = [...smartAcc.profiles.filter((p) => !p.wildcard && !p.isExtra)]
+                        .sort((a, b) => (a.occupied === b.occupied ? a.number - b.number : a.occupied ? -1 : 1));
+                    cands.slice(0, room).forEach((p) => {
+                        p.wildcard = true;
+                        p.isExtra = false;
+                        totalWildcards++;
+                        changed = true;
+                    });
+                }
+            }
+
+            if (commonAcc && totalWildcards < cfg.baseWildcards) {
+                const needed = cfg.baseWildcards - totalWildcards;
+                const cands = [...commonAcc.profiles.filter((p) => !p.wildcard)]
+                    .sort((a, b) => (a.occupied === b.occupied ? b.number - a.number : a.occupied ? 1 : -1));
+                cands.slice(0, needed).forEach((p) => {
+                    p.wildcard = true;
+                    totalWildcards++;
+                    changed = true;
+                });
+            }
+        }
+
+        if (smartAcc && cfg.extraSmart > 0) {
+            const hasExplicitExtraFlag = smartAcc.profiles.some((p) => p.isExtra !== undefined);
+            const currentExtras = smartAcc.profiles.filter((p) => p.isExtra).length;
+
+            if (currentExtras < cfg.extraSmart) {
+                if (!hasExplicitExtraFlag) {
+                    const freeWildcards = smartAcc.profiles.filter((p) => p.wildcard && !p.occupied);
+                    const occupiedNonWildcards = smartAcc.profiles.filter((p) => !p.wildcard && p.occupied);
+                    const swapCount = Math.min(freeWildcards.length, occupiedNonWildcards.length);
+                    for (let i = 0; i < swapCount; i++) {
+                        freeWildcards[i].wildcard = false;
+                        occupiedNonWildcards[i].wildcard = true;
+                        changed = true;
+                    }
+                }
+
+                const neededExtras = cfg.extraSmart - currentExtras;
+                const extraCandidates = [...smartAcc.profiles.filter((p) => !p.isExtra && !p.wildcard)]
+                    .sort((a, b) => (a.occupied === b.occupied ? b.number - a.number : a.occupied ? 1 : -1));
+
+                extraCandidates.slice(0, neededExtras).forEach((p) => {
+                    p.isExtra = true;
+                    changed = true;
+                });
+            }
+
+            smartAcc.profiles.forEach((p) => {
+                if (p.isExtra === undefined) {
+                    p.isExtra = false;
+                    changed = true;
+                }
+            });
+        }
+
+        // Garantizar que el Comodín (!isExtra) nunca tenga correo personalizado y siempre use el correo base
+        if (smartAcc) {
+            if (commonAcc) {
+                const baseEmailClean = (commonAcc.email || "").trim();
+                if (baseEmailClean && smartAcc.baseEmail !== baseEmailClean) {
+                    smartAcc.baseEmail = baseEmailClean;
+                    changed = true;
+                }
+            }
+            (smartAcc.profiles || []).forEach((p) => {
+                if (!p.isExtra && (p.customEmail || p.customPassword || p.customCredOwner || p.clientManagesPassword)) {
+                    delete p.customEmail;
+                    delete p.customPassword;
+                    delete p.customCredOwner;
+                    delete p.clientManagesPassword;
+                    changed = true;
+                }
+                if (p.occupied) {
+                    syncClientAssignmentWithProfile(smartAcc, p);
+                }
+            });
+        }
     });
 
     return changed;
@@ -1294,22 +1892,56 @@ function setupRealtimeListener() {
 }
 
 // =========================================================
-// Inicialización y Autenticación
+// Inicialización y Autenticación (Sesión Persistente)
 // =========================================================
 
-document.addEventListener("DOMContentLoaded", () => {
-    const isAuthenticated = sessionStorage.getItem("freshRiffAuth") === "true";
+let currentAuthUid = null;
 
-    if (isAuthenticated) {
-        showMainContent();
-        loadData().then(() => {
-            setupRealtimeListener();
-        });
+document.addEventListener("DOMContentLoaded", () => {
+    generateMonthSelector();
+
+    // Evitar parpadeo de login al refrescar cuando ya hay sesión guardada
+    if (localStorage.getItem("freshRiffAuth") === "true") {
+        showMainContent(localStorage.getItem("freshRiffUser") || "");
     } else {
         showLoginScreen();
     }
 
-    generateMonthSelector();
+    // Persistencia LOCAL: se mantiene abierta al refrescar o reabrir hasta tocar Cerrar Sesión
+    firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch((err) => {
+        console.warn("Persistencia Auth:", err);
+    });
+
+    firebase.auth().onAuthStateChanged((user) => {
+        if (user) {
+            const email = user.email || localStorage.getItem("freshRiffUser") || "";
+            localStorage.setItem("freshRiffAuth", "true");
+            localStorage.setItem("freshRiffUser", email);
+            showMainContent(email);
+
+            if (currentAuthUid !== user.uid) {
+                currentAuthUid = user.uid;
+                if (unsubscribe) {
+                    unsubscribe();
+                    unsubscribe = null;
+                }
+                loadData().then(() => {
+                    setupRealtimeListener();
+                });
+            }
+        } else {
+            currentAuthUid = null;
+            if (unsubscribe) {
+                unsubscribe();
+                unsubscribe = null;
+            }
+            localStorage.removeItem("freshRiffAuth");
+            localStorage.removeItem("freshRiffUser");
+            sessionStorage.removeItem("freshRiffAuth");
+            sessionStorage.removeItem("freshRiffUser");
+            showLoginScreen();
+        }
+    });
 });
 
 function handleLogin(event) {
@@ -1317,18 +1949,21 @@ function handleLogin(event) {
     const email = document.getElementById("loginEmail").value.trim();
     const password = document.getElementById("loginPassword").value;
     const errorDiv = document.getElementById("loginError");
+    const submitBtn = event.target.querySelector('button[type="submit"]');
 
-    firebase.auth().signInWithEmailAndPassword(email, password)
+    if (submitBtn) submitBtn.disabled = true;
+
+    firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL)
+        .catch(() => {})
+        .then(() => firebase.auth().signInWithEmailAndPassword(email, password))
         .then(() => {
-            sessionStorage.setItem("freshRiffAuth", "true");
-            sessionStorage.setItem("freshRiffUser", email);
             errorDiv.classList.remove("show");
-            showMainContent();
-            loadData().then(() => {
-                setupRealtimeListener();
-            });
+            localStorage.setItem("freshRiffAuth", "true");
+            localStorage.setItem("freshRiffUser", email);
+            if (submitBtn) submitBtn.disabled = false;
         })
         .catch(() => {
+            if (submitBtn) submitBtn.disabled = false;
             errorDiv.classList.add("show");
             document.getElementById("loginPassword").value = "";
             document.getElementById("loginPassword").focus();
@@ -1341,27 +1976,35 @@ function showLoginScreen() {
     document.getElementById("mainContent").style.display = "none";
 }
 
-function showMainContent() {
+function showMainContent(emailOverride) {
     document.getElementById("loginScreen").style.display = "none";
     document.getElementById("mainContent").style.display = "block";
     document.getElementById("mainContent").classList.add("authenticated");
-    const userEmail = sessionStorage.getItem("freshRiffUser");
+    const userEmail = emailOverride || localStorage.getItem("freshRiffUser") || sessionStorage.getItem("freshRiffUser");
     if (userEmail) {
         document.getElementById("userEmailDisplay").textContent = userEmail;
     }
     const todayStr = toLocalDateInputValue(new Date());
     const clientPayInput = document.getElementById("clientPaymentDate");
     const payDateInput = document.getElementById("paymentDate");
-    if (clientPayInput) clientPayInput.value = todayStr;
-    if (payDateInput) payDateInput.value = todayStr;
+    if (clientPayInput && !clientPayInput.value) clientPayInput.value = todayStr;
+    if (payDateInput && !payDateInput.value) payDateInput.value = todayStr;
 }
 
 function logout() {
     if (confirm("¿Cerrar sesión?")) {
-        if (unsubscribe) unsubscribe();
+        if (unsubscribe) {
+            unsubscribe();
+            unsubscribe = null;
+        }
+        currentAuthUid = null;
+        localStorage.removeItem("freshRiffAuth");
+        localStorage.removeItem("freshRiffUser");
         sessionStorage.removeItem("freshRiffAuth");
         sessionStorage.removeItem("freshRiffUser");
-        location.reload();
+        firebase.auth().signOut().finally(() => {
+            location.reload();
+        });
     }
 }
 
@@ -1403,7 +2046,7 @@ function calculateMonthlyIncome(month, year) {
 }
 
 function calculateMonthlyCosts() {
-    return appData.accounts.reduce((sum, acc) => sum + (acc.cost || 0), 0);
+    return appData.accounts.reduce((sum, acc) => sum + getAccountMonthlyCost(acc), 0);
 }
 
 function generateMonthSelector() {
@@ -1488,11 +2131,30 @@ function resetAccountForm() {
     if (form) form.reset();
     const deviceContainer = document.getElementById("deviceTypeContainer");
     const deviceSelect = document.getElementById("accDeviceType");
+    const slotsHint = document.getElementById("hybridSlotsHint");
+    const singlePriceGroup = document.getElementById("singlePriceGroup");
+    const dualPriceGroup = document.getElementById("hybridDualPriceGroup");
+    const extraCostGroup = document.getElementById("extraCostGroup");
+    const accPrice = document.getElementById("accPrice");
+    const accPriceCommon = document.getElementById("accPriceCommon");
+    const accPriceSmart = document.getElementById("accPriceSmart");
+    const accCostLabel = document.getElementById("accCostLabel");
+    const accCostHint = document.getElementById("accCostHint");
+
     if (deviceContainer) deviceContainer.style.display = "none";
+    if (slotsHint) slotsHint.style.display = "none";
+    if (singlePriceGroup) singlePriceGroup.style.display = "block";
+    if (dualPriceGroup) dualPriceGroup.style.display = "none";
+    if (extraCostGroup) extraCostGroup.style.display = "none";
     if (deviceSelect) {
         deviceSelect.required = false;
         deviceSelect.value = "";
     }
+    if (accPrice) accPrice.required = true;
+    if (accPriceCommon) accPriceCommon.required = false;
+    if (accPriceSmart) accPriceSmart.required = false;
+    if (accCostLabel) accCostLabel.textContent = "Costo Mensual Total";
+    if (accCostHint) accCostHint.textContent = "Lo que pagas TÚ mensualmente";
 }
 
 function resetClientForm() {
@@ -1516,24 +2178,55 @@ function resetClientForm() {
     updatePlatformSelection();
 }
 
-function prefillAccountDefaults(platform, deviceType) {
-    const priceInput = document.getElementById("accPrice");
-    const costInput = document.getElementById("accCost");
-    if (!priceInput || !costInput) return;
-
+function getFallbackPriceAndCost(platform, deviceType) {
     const defaults = getPlatformDefaults(platform, deviceType);
-    if (defaults) {
-        if (defaults.price != null) priceInput.value = defaults.price;
-        if (defaults.cost != null) costInput.value = defaults.cost;
-        return;
-    }
-
     const matching = appData.accounts.filter((a) =>
         a.platform === platform && (!platformHasSubtypes(platform) || a.deviceType === deviceType)
     );
-    if (matching.length > 0) {
-        priceInput.value = matching[0].pricePerProfile;
-        costInput.value = matching[0].cost;
+    const sample = matching[0] || null;
+    return {
+        price: defaults && defaults.price != null ? defaults.price : (sample ? sample.pricePerProfile : ""),
+        cost: defaults && defaults.cost != null ? defaults.cost : (sample ? sample.cost : ""),
+        extraCost: defaults && defaults.extraCost != null ? defaults.extraCost : (sample && sample.extraCost != null ? sample.extraCost : 0),
+    };
+}
+
+function prefillAccountDefaults(platform, deviceType) {
+    const priceInput = document.getElementById("accPrice");
+    const costInput = document.getElementById("accCost");
+    const extraCostInput = document.getElementById("accExtraCost");
+    const priceCommonInput = document.getElementById("accPriceCommon");
+    const priceSmartInput = document.getElementById("accPriceSmart");
+    const cfg = getHybridConfig(platform);
+
+    if (cfg && deviceType === "BASE") {
+        const commonDef = getFallbackPriceAndCost(platform, cfg.commonSubtype);
+        if (priceInput) priceInput.value = commonDef.price !== "" ? commonDef.price : "";
+        if (costInput) costInput.value = commonDef.cost !== "" ? commonDef.cost : "";
+        return;
+    }
+
+    if (cfg && deviceType === "BOTH") {
+        const commonDef = getFallbackPriceAndCost(platform, cfg.commonSubtype);
+        const smartDef = getFallbackPriceAndCost(platform, cfg.smartSubtype);
+        if (priceCommonInput) priceCommonInput.value = commonDef.price !== "" ? commonDef.price : "";
+        if (priceSmartInput) priceSmartInput.value = smartDef.price !== "" ? smartDef.price : "";
+        if (costInput) costInput.value = commonDef.cost !== "" ? commonDef.cost : (smartDef.cost !== "" ? smartDef.cost : "");
+        if (extraCostInput) extraCostInput.value = smartDef.extraCost !== "" ? smartDef.extraCost : 0;
+        return;
+    }
+
+    const def = getFallbackPriceAndCost(platform, deviceType);
+    if (priceInput) priceInput.value = def.price !== "" ? def.price : "";
+    if (costInput) {
+        if (cfg && isSmartSubtype(platform, deviceType) && def.cost === "") {
+            costInput.value = 0;
+        } else {
+            costInput.value = def.cost !== "" ? def.cost : "";
+        }
+    }
+    if (extraCostInput && isSmartSubtype(platform, deviceType)) {
+        extraCostInput.value = def.extraCost !== "" ? def.extraCost : 0;
     }
 }
 
@@ -1542,23 +2235,52 @@ function handlePlatformChange() {
     const deviceContainer = document.getElementById("deviceTypeContainer");
     const deviceSelect = document.getElementById("accDeviceType");
     const deviceLabel = document.getElementById("deviceTypeLabel");
+    const cfg = getHybridConfig(platform);
 
-    if (platformHasSubtypes(platform)) {
+    if (platformHasSubtypes(platform) && cfg) {
         if (deviceContainer) deviceContainer.style.display = "block";
-        if (deviceLabel) deviceLabel.textContent = `Tipo/Categoría de ${platform}`;
+        if (deviceLabel) deviceLabel.textContent = `Modalidad de ${platform}`;
         if (deviceSelect) {
             deviceSelect.required = true;
-            const options = Object.entries(PLATFORM_CONFIG[platform].subtypes)
-                .map(([name, info]) => `<option value="${name}">${name} (${info.profiles} perfiles)</option>`)
+            const totalBase = cfg.baseCommonFixed + cfg.baseWildcards;
+            const maxTotal = totalBase + cfg.extraSmart;
+            const subtypesHtml = Object.entries(PLATFORM_CONFIG[platform].subtypes)
+                .map(([name, info]) => `<option value="${name}">Solo ${name} (${info.profiles} perfiles)</option>`)
                 .join("");
-            deviceSelect.innerHTML = `<option value="">Selecciona el tipo...</option>${options}`;
+            deviceSelect.innerHTML = `
+                <option value="BASE">✨ Cuenta Base (${totalBase} ${cfg.commonSubtype}, con ${cfg.baseWildcards} 🔀 comodín — Smart se crea sola al moverlo)</option>
+                <option value="BOTH">⚡ Cuenta Completa (${cfg.commonSubtype} + ${cfg.smartSubtype} — ${totalBase} base + ${cfg.extraSmart} extra = ${maxTotal})</option>
+                ${subtypesHtml}
+            `;
+            deviceSelect.value = "BASE";
         }
+        validateDeviceType();
     } else {
         if (deviceContainer) deviceContainer.style.display = "none";
         if (deviceSelect) {
             deviceSelect.required = false;
             deviceSelect.value = "";
         }
+        const slotsHint = document.getElementById("hybridSlotsHint");
+        const singlePriceGroup = document.getElementById("singlePriceGroup");
+        const dualPriceGroup = document.getElementById("hybridDualPriceGroup");
+        const extraCostGroup = document.getElementById("extraCostGroup");
+        const accPrice = document.getElementById("accPrice");
+        const accPriceCommon = document.getElementById("accPriceCommon");
+        const accPriceSmart = document.getElementById("accPriceSmart");
+        const accCostLabel = document.getElementById("accCostLabel");
+        const accCostHint = document.getElementById("accCostHint");
+
+        if (slotsHint) slotsHint.style.display = "none";
+        if (singlePriceGroup) singlePriceGroup.style.display = "block";
+        if (dualPriceGroup) dualPriceGroup.style.display = "none";
+        if (extraCostGroup) extraCostGroup.style.display = "none";
+        if (accPrice) accPrice.required = true;
+        if (accPriceCommon) accPriceCommon.required = false;
+        if (accPriceSmart) accPriceSmart.required = false;
+        if (accCostLabel) accCostLabel.textContent = "Costo Mensual Total";
+        if (accCostHint) accCostHint.textContent = "Lo que pagas TÚ mensualmente";
+
         if (platform) prefillAccountDefaults(platform, null);
     }
 }
@@ -1567,8 +2289,73 @@ function validateDeviceType() {
     const platform = document.getElementById("accPlatform").value;
     const deviceType = document.getElementById("accDeviceType").value;
     const container = document.getElementById("deviceTypeContainer");
+    const cfg = getHybridConfig(platform);
+
+    const slotsHint = document.getElementById("hybridSlotsHint");
+    const singlePriceGroup = document.getElementById("singlePriceGroup");
+    const dualPriceGroup = document.getElementById("hybridDualPriceGroup");
+    const extraCostGroup = document.getElementById("extraCostGroup");
+    const accPrice = document.getElementById("accPrice");
+    const accPriceCommon = document.getElementById("accPriceCommon");
+    const accPriceSmart = document.getElementById("accPriceSmart");
+    const accPriceCommonLabel = document.getElementById("accPriceCommonLabel");
+    const accPriceSmartLabel = document.getElementById("accPriceSmartLabel");
+    const accCostLabel = document.getElementById("accCostLabel");
+    const accCostHint = document.getElementById("accCostHint");
+
     if (deviceType && container) {
         container.style.borderColor = "rgba(244, 63, 94, 0.55)";
+    }
+
+    if (cfg && deviceType === "BASE") {
+        if (singlePriceGroup) singlePriceGroup.style.display = "block";
+        if (dualPriceGroup) dualPriceGroup.style.display = "none";
+        if (extraCostGroup) extraCostGroup.style.display = "none";
+        if (accPrice) accPrice.required = true;
+        if (accPriceCommon) accPriceCommon.required = false;
+        if (accPriceSmart) accPriceSmart.required = false;
+        if (accCostLabel) accCostLabel.textContent = "Costo Mensual Base ($)";
+        if (accCostHint) accCostHint.textContent = "Lo que pagas TÚ mensualmente por la cuenta base.";
+        if (slotsHint) {
+            slotsHint.style.display = "block";
+            slotsHint.innerHTML = `Se crean <strong>${cfg.baseCommonFixed + cfg.baseWildcards} perfiles ${cfg.commonSubtype}</strong> (incluyendo <strong>${cfg.baseWildcards} 🔀 comodín${cfg.baseWildcards > 1 ? "es" : ""}</strong>). Cuando toques 🔀 para pasar un comodín a ${cfg.smartSubtype}, la sección ${cfg.smartSubtype} (con sus ${cfg.extraSmart} ➕ Extra) se crea sola.`;
+        }
+    } else if (cfg && deviceType === "BOTH") {
+        if (singlePriceGroup) singlePriceGroup.style.display = "none";
+        if (dualPriceGroup) dualPriceGroup.style.display = "grid";
+        if (extraCostGroup) extraCostGroup.style.display = "block";
+        if (accPrice) accPrice.required = false;
+        if (accPriceCommon) accPriceCommon.required = true;
+        if (accPriceSmart) accPriceSmart.required = true;
+        if (accPriceCommonLabel) accPriceCommonLabel.textContent = `Precio ${cfg.commonSubtype} ($)`;
+        if (accPriceSmartLabel) accPriceSmartLabel.textContent = `Precio ${cfg.smartSubtype} ($)`;
+        if (accCostLabel) accCostLabel.textContent = "Costo Mensual Base ($)";
+        if (accCostHint) accCostHint.textContent = "Lo que cuesta la cuenta base (sin extras). Se guarda en " + cfg.commonSubtype + " y $0 en " + cfg.smartSubtype + ".";
+        if (slotsHint) {
+            slotsHint.style.display = "block";
+            slotsHint.innerHTML = `<strong>Estructura de ${platform}:</strong> ${cfg.baseCommonFixed} ${cfg.commonSubtype} fijos + ${cfg.baseWildcards} 🔀 comodín${cfg.baseWildcards > 1 ? "es" : ""} ($0 extra, movible${cfg.baseWildcards > 1 ? "s" : ""}) + ${cfg.extraSmart} ➕ Miembro${cfg.extraSmart > 1 ? "s" : ""} Extra (solo ${cfg.smartSubtype}).`;
+        }
+    } else if (cfg && deviceType) {
+        const isSmart = isSmartSubtype(platform, deviceType);
+        if (singlePriceGroup) singlePriceGroup.style.display = "block";
+        if (dualPriceGroup) dualPriceGroup.style.display = "none";
+        if (extraCostGroup) extraCostGroup.style.display = isSmart ? "block" : "none";
+        if (accPrice) accPrice.required = true;
+        if (accPriceCommon) accPriceCommon.required = false;
+        if (accPriceSmart) accPriceSmart.required = false;
+        if (accCostLabel) accCostLabel.textContent = isSmart ? "Costo Base en Smart ($)" : "Costo Mensual Base ($)";
+        if (accCostHint) accCostHint.textContent = isSmart
+            ? "Dejá 0 si el costo base ya está cargado en la mitad " + cfg.commonSubtype + "."
+            : "Lo que pagas TÚ mensualmente por la cuenta base.";
+        if (slotsHint) {
+            slotsHint.style.display = "block";
+            slotsHint.innerHTML = isSmart
+                ? `Se crearán <strong>${cfg.initialSmartWildcards} 🔀 comodín base</strong> + <strong>${cfg.extraSmart} ➕ Miembro${cfg.extraSmart > 1 ? "s" : ""} Extra</strong>.`
+                : `Se crearán <strong>${cfg.baseCommonFixed} perfiles fijos</strong>${cfg.initialCommonWildcards > 0 ? ` + <strong>${cfg.initialCommonWildcards} 🔀 comodín base</strong>` : ""}.`;
+        }
+    }
+
+    if (deviceType) {
         prefillAccountDefaults(platform, deviceType);
     }
 }
@@ -1628,16 +2415,22 @@ function analyzeAccountPricing(accounts, platform, subtype) {
             costVal: defaults && defaults.cost != null ? Number(defaults.cost).toFixed(2) : "",
             costPlaceholder: "0.00",
             costMixed: false,
+            extraCostVal: defaults && defaults.extraCost != null ? Number(defaults.extraCost).toFixed(2) : "",
+            extraCostPlaceholder: "0.00",
+            extraCostMixed: false,
         };
     }
 
     const prices = accounts.map((a) => Number(a.pricePerProfile || 0));
     const costs = accounts.map((a) => Number(a.cost || 0));
+    const extraCosts = accounts.map((a) => Number(a.extraCost || 0));
     const uniquePrices = [...new Set(prices.map((v) => v.toFixed(2)))];
     const uniqueCosts = [...new Set(costs.map((v) => v.toFixed(2)))];
+    const uniqueExtras = [...new Set(extraCosts.map((v) => v.toFixed(2)))];
 
     const priceMixed = uniquePrices.length > 1;
     const costMixed = uniqueCosts.length > 1;
+    const extraCostMixed = uniqueExtras.length > 1;
 
     return {
         count: accounts.length,
@@ -1647,6 +2440,9 @@ function analyzeAccountPricing(accounts, platform, subtype) {
         costVal: costMixed ? "" : uniqueCosts[0],
         costPlaceholder: costMixed ? `Varios ($${Math.min(...costs).toFixed(0)}–$${Math.max(...costs).toFixed(0)})` : "0.00",
         costMixed,
+        extraCostVal: extraCostMixed ? "" : uniqueExtras[0],
+        extraCostPlaceholder: extraCostMixed ? `Varios ($${Math.min(...extraCosts).toFixed(0)}–$${Math.max(...extraCosts).toFixed(0)})` : "0.00",
+        extraCostMixed,
     };
 }
 
@@ -1654,9 +2450,36 @@ function buildGlobalPricingRowHtml(platformName, subtype, accounts) {
     const stats = analyzeAccountPricing(accounts, platformName, subtype);
     const safePlatform = escapeAttr(platformName);
     const safeSubtype = escapeAttr(subtype || "");
+    const cfg = getHybridConfig(platformName);
+    const isSmart = isSmartSubtype(platformName, subtype);
+    const isCommon = isCommonSubtype(platformName, subtype);
     const btnLabel = stats.count > 0
         ? `💾 Aplicar a ${stats.count} cuenta${stats.count === 1 ? "" : "s"}`
         : "💾 Guardar por defecto";
+
+    const legacySmartBaseDupes = isSmart
+        ? (accounts || []).filter((a) => Number(a.cost || 0) > 0 && !!getPairedHybridAccount(a)).length
+        : 0;
+
+    let helperNoteHtml = "";
+    if (isSmart && cfg) {
+        const smartBaseText = cfg.baseWildcards > 1
+            ? `Hasta ${cfg.baseWildcards} Smart base incluidos en ${cfg.commonSubtype} ($0 extra)`
+            : `1 Smart base incluido en ${cfg.commonSubtype} ($0 extra)`;
+        helperNoteHtml = `
+            <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 10px; line-height: 1.4;">
+                💡 ${smartBaseText}. El costo de ➕ Miembro Extra se suma aparte solo al ocuparlo.
+                ${legacySmartBaseDupes > 0 ? `<br><span style="color: #fcd34d;">⚠️ ${legacySmartBaseDupes} cuenta(s) Smart tienen costo base duplicado: al aplicar pasa a $0.</span>` : ""}
+            </div>
+        `;
+    } else if (isCommon && cfg) {
+        const totalBase = cfg.baseCommonFixed + cfg.baseWildcards;
+        helperNoteHtml = `
+            <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 10px; line-height: 1.4;">
+                💡 Costo único de la cuenta base (${totalBase} perfiles: ${cfg.baseCommonFixed} ${cfg.commonSubtype} + ${cfg.baseWildcards} ${cfg.smartSubtype} base).
+            </div>
+        `;
+    }
 
     return `
         <div class="global-subtype-row">
@@ -1670,14 +2493,23 @@ function buildGlobalPricingRowHtml(platformName, subtype, accounts) {
                 <div>
                     <label>Precio / Perfil ($)</label>
                     <input type="number" step="0.01" class="global-price-input" value="${stats.priceVal}" placeholder="${stats.pricePlaceholder}" />
-                    ${stats.priceMixed ? `<span class="mixed-hint">⚠️ Distintos entre cuentas</span>` : ""}
+                    ${stats.priceMixed ? `<span class="mixed-hint">⚠️ Distintos</span>` : ""}
                 </div>
+                ${isSmart ? `
                 <div>
-                    <label>Costo Mensual ($)</label>
-                    <input type="number" step="0.01" class="global-cost-input" value="${stats.costVal}" placeholder="${stats.costPlaceholder}" style="border-color: rgba(244, 63, 94, 0.35);" />
-                    ${stats.costMixed ? `<span class="mixed-hint">⚠️ Distintos entre cuentas</span>` : ""}
+                    <label>➕ Costo Miembro Extra ($)</label>
+                    <input type="number" step="0.01" class="global-extracost-input" value="${stats.extraCostVal}" placeholder="${stats.extraCostPlaceholder}" style="border-color: rgba(192, 132, 252, 0.45);" />
+                    ${stats.extraCostMixed ? `<span class="mixed-hint">⚠️ Distintos</span>` : ""}
                 </div>
+                ` : `
+                <div>
+                    <label>${isCommon ? "Costo Cuenta Base ($)" : "Costo Mensual ($)"}</label>
+                    <input type="number" step="0.01" class="global-cost-input" value="${stats.costVal}" placeholder="${stats.costPlaceholder}" style="border-color: rgba(244, 63, 94, 0.35);" />
+                    ${stats.costMixed ? `<span class="mixed-hint">⚠️ Distintos</span>` : ""}
+                </div>
+                `}
             </div>
+            ${helperNoteHtml}
             <button type="button" class="btn btn-primary" style="width: 100%; padding: 8px 12px; font-size: 12px;"
                 onclick="applyGlobalPlatformPricing(this, '${safePlatform}', '${safeSubtype}')">
                 ${btnLabel}
@@ -1690,18 +2522,27 @@ function applyGlobalPlatformPricing(btn, platformName, subtype) {
     const row = btn.closest(".global-subtype-row");
     if (!row) return;
 
+    const isSmart = isSmartSubtype(platformName, subtype);
     const priceStr = row.querySelector(".global-price-input").value.trim();
-    const costStr = row.querySelector(".global-cost-input").value.trim();
+    const costInput = row.querySelector(".global-cost-input");
+    const costStr = costInput ? costInput.value.trim() : "";
+    const extraInput = row.querySelector(".global-extracost-input");
+    const extraStr = extraInput ? extraInput.value.trim() : "";
 
-    if (priceStr === "" && costStr === "") {
-        alert("⚠️ Ingresá al menos un valor (Precio por Perfil o Costo Mensual) para aplicar.");
+    if (priceStr === "" && costStr === "" && extraStr === "") {
+        alert("⚠️ Ingresá al menos un valor para aplicar.");
         return;
     }
 
     const newPrice = priceStr !== "" ? parseFloat(priceStr) : null;
     const newCost = costStr !== "" ? parseFloat(costStr) : null;
+    const newExtraCost = extraStr !== "" ? parseFloat(extraStr) : null;
 
-    if ((newPrice !== null && (isNaN(newPrice) || newPrice < 0)) || (newCost !== null && (isNaN(newCost) || newCost < 0))) {
+    if (
+        (newPrice !== null && (isNaN(newPrice) || newPrice < 0)) ||
+        (newCost !== null && (isNaN(newCost) || newCost < 0)) ||
+        (newExtraCost !== null && (isNaN(newExtraCost) || newExtraCost < 0))
+    ) {
         alert("⚠️ Ingresá valores numéricos válidos.");
         return;
     }
@@ -1711,13 +2552,25 @@ function applyGlobalPlatformPricing(btn, platformName, subtype) {
     );
 
     const label = subtype ? `${platformName} (${subtype})` : platformName;
+    const pairedSmartWithLegacyCost = isSmart
+        ? matchingAccounts.filter((acc) => Number(acc.cost || 0) > 0 && !!getPairedHybridAccount(acc))
+        : [];
 
     if (matchingAccounts.length > 0) {
         const changes = [];
         if (newPrice !== null) changes.push(`• Precio por perfil → $${newPrice.toFixed(2)}`);
         else changes.push("• Precio por perfil → sin cambios");
-        if (newCost !== null) changes.push(`• Costo mensual → $${newCost.toFixed(2)}`);
-        else changes.push("• Costo mensual → sin cambios");
+        if (costInput) {
+            if (newCost !== null) changes.push(`• Costo base → $${newCost.toFixed(2)}`);
+            else changes.push("• Costo base → sin cambios");
+        }
+        if (extraInput) {
+            if (newExtraCost !== null) changes.push(`• Costo Miembro Extra (aparte) → $${newExtraCost.toFixed(2)}`);
+            else changes.push("• Costo Miembro Extra → sin cambios");
+        }
+        if (pairedSmartWithLegacyCost.length > 0) {
+            changes.push(`• Costo base duplicado en ${pairedSmartWithLegacyCost.length} Smart → $0 (ya incluido en Común)`);
+        }
 
         if (!confirm(`💲 Actualizar de forma global en ${label}:\n\n${changes.join("\n")}\n\nSe aplicará a las ${matchingAccounts.length} cuenta(s) existentes y como valor por defecto para nuevas.\n\n¿Confirmar?`)) {
             return;
@@ -1726,6 +2579,10 @@ function applyGlobalPlatformPricing(btn, platformName, subtype) {
         matchingAccounts.forEach((acc) => {
             if (newPrice !== null) acc.pricePerProfile = newPrice;
             if (newCost !== null) acc.cost = newCost;
+            if (newExtraCost !== null) acc.extraCost = newExtraCost;
+            if (isSmart && getPairedHybridAccount(acc)) {
+                acc.cost = 0;
+            }
         });
     }
 
@@ -1734,7 +2591,8 @@ function applyGlobalPlatformPricing(btn, platformName, subtype) {
     const prev = appData.platformDefaults[key] || {};
     appData.platformDefaults[key] = {
         price: newPrice !== null ? newPrice : (prev.price != null ? prev.price : null),
-        cost: newCost !== null ? newCost : (prev.cost != null ? prev.cost : null),
+        cost: isSmart ? 0 : (newCost !== null ? newCost : (prev.cost != null ? prev.cost : null)),
+        extraCost: newExtraCost !== null ? newExtraCost : (prev.extraCost != null ? prev.extraCost : null),
     };
 
     const cp = (appData.customPlatforms || []).find((p) => p.name === platformName);
@@ -1920,9 +2778,12 @@ function renderCustomPlatformsCatalog() {
         const canDelete = occupiedProfiles === 0;
         const safeName = escapeAttr(name);
 
-        const profilesSubtitle = platformHasSubtypes(name)
-            ? Object.entries(config.subtypes).map(([st, info]) => `${st}: ${info.profiles}`).join(" • ")
-            : `${config.profiles} perfiles/cuenta`;
+        const hybridCfg = getHybridConfig(name);
+        const profilesSubtitle = hybridCfg
+            ? `${hybridCfg.baseCommonFixed + hybridCfg.baseWildcards} base (${hybridCfg.baseWildcards} 🔀) + ${hybridCfg.extraSmart} ➕ extra`
+            : platformHasSubtypes(name)
+                ? Object.entries(config.subtypes).map(([st, info]) => `${st}: ${info.profiles}`).join(" • ")
+                : `${config.profiles} perfiles/cuenta`;
 
         let pricingHtml = "";
         if (platformHasSubtypes(name)) {
@@ -2180,41 +3041,132 @@ function deleteCustomPlatform() {
 document.getElementById("accountForm").addEventListener("submit", function (e) {
     e.preventDefault();
     const platform = document.getElementById("accPlatform").value;
-    let deviceType = "Todos";
-    let maxProfiles;
+    const email = document.getElementById("accEmail").value.trim();
+    const password = document.getElementById("accPassword").value;
+    const baseCost = parseFloat(document.getElementById("accCost").value) || 0;
+    const nextPayment = document.getElementById("accNextPayment").value;
+    const extraCost = parseFloat(document.getElementById("accExtraCost").value) || 0;
+    const cfg = getHybridConfig(platform);
 
-    if (platformHasSubtypes(platform)) {
-        deviceType = document.getElementById("accDeviceType").value;
+    if (platformHasSubtypes(platform) && cfg) {
+        const deviceType = document.getElementById("accDeviceType").value;
         if (!deviceType) {
             alert(`⚠️ Debes seleccionar el tipo/categoría para ${platform}`);
             return;
         }
-        maxProfiles = PLATFORM_CONFIG[platform].subtypes[deviceType].profiles;
-    } else {
-        maxProfiles = getPlatformConfig(platform).profiles;
+
+        if (deviceType === "BASE") {
+            const profiles = createBaseOnlyProfilesFor(platform);
+            appData.accounts.push({
+                id: Date.now(),
+                platform,
+                deviceType: cfg.commonSubtype,
+                baseEmail: email,
+                email,
+                password,
+                maxProfiles: profiles.length,
+                cost: baseCost,
+                pricePerProfile: parseFloat(document.getElementById("accPrice").value),
+                nextPayment,
+                profiles,
+            });
+
+            saveData().then(() => {
+                closeModal("accountModal");
+                updateAllViews();
+                showNotification(`✅ Cuenta base de ${platform} registrada (${profiles.length} perfiles, ${cfg.baseWildcards} 🔀 comodín)`, "success");
+            });
+            return;
+        }
+
+        if (deviceType === "BOTH") {
+            const priceCommon = parseFloat(document.getElementById("accPriceCommon").value);
+            const priceSmart = parseFloat(document.getElementById("accPriceSmart").value);
+            if (isNaN(priceCommon) || isNaN(priceSmart)) {
+                alert("⚠️ Ingresá los precios de venta para ambas categorías.");
+                return;
+            }
+
+            const nowId = Date.now();
+            const commonProfiles = createInitialProfilesFor(platform, cfg.commonSubtype);
+            const smartProfiles = createInitialProfilesFor(platform, cfg.smartSubtype);
+
+            appData.accounts.push({
+                id: nowId,
+                platform,
+                deviceType: cfg.commonSubtype,
+                baseEmail: email,
+                email,
+                password,
+                maxProfiles: commonProfiles.length,
+                cost: baseCost,
+                pricePerProfile: priceCommon,
+                nextPayment,
+                profiles: commonProfiles,
+            });
+
+            appData.accounts.push({
+                id: nowId + 1,
+                platform,
+                deviceType: cfg.smartSubtype,
+                baseEmail: email,
+                email,
+                password,
+                maxProfiles: smartProfiles.length,
+                cost: 0,
+                extraCost,
+                pricePerProfile: priceSmart,
+                nextPayment,
+                profiles: smartProfiles,
+            });
+
+            saveData().then(() => {
+                closeModal("accountModal");
+                updateAllViews();
+                showNotification(`✅ Cuenta completa de ${platform} (${cfg.commonSubtype} + ${cfg.smartSubtype}) registrada`, "success");
+            });
+            return;
+        }
+
+        const profiles = createInitialProfilesFor(platform, deviceType);
+        const newAcc = {
+            id: Date.now(),
+            platform,
+            deviceType,
+            baseEmail: email,
+            email,
+            password,
+            maxProfiles: profiles.length,
+            cost: baseCost,
+            pricePerProfile: parseFloat(document.getElementById("accPrice").value),
+            nextPayment,
+            profiles,
+        };
+        if (isSmartSubtype(platform, deviceType)) {
+            newAcc.extraCost = extraCost;
+        }
+
+        appData.accounts.push(newAcc);
+        saveData().then(() => {
+            closeModal("accountModal");
+            updateAllViews();
+            showNotification(`✅ Cuenta de ${platform} (${deviceType}) registrada exitosamente`, "success");
+        });
+        return;
     }
 
+    const profiles = createInitialProfilesFor(platform, "Todos");
     const newAccount = {
         id: Date.now(),
         platform,
-        deviceType,
-        email: document.getElementById("accEmail").value.trim(),
-        password: document.getElementById("accPassword").value,
-        maxProfiles,
-        cost: parseFloat(document.getElementById("accCost").value),
+        deviceType: "Todos",
+        email,
+        password,
+        maxProfiles: profiles.length,
+        cost: baseCost,
         pricePerProfile: parseFloat(document.getElementById("accPrice").value),
-        nextPayment: document.getElementById("accNextPayment").value,
-        profiles: Array(maxProfiles).fill(null).map((_, i) => {
-            const wildcardCount = getWildcardCountFor(platform, deviceType);
-            return {
-                number: i + 1,
-                occupied: false,
-                clientId: null,
-                expiryDate: null,
-                blocked: false,
-                wildcard: i >= maxProfiles - wildcardCount,
-            };
-        }),
+        nextPayment,
+        profiles,
     };
 
     appData.accounts.push(newAccount);
@@ -2238,6 +3190,10 @@ function editAccount(id) {
     document.getElementById("editAccNextPayment").value = account.nextPayment;
 
     const deviceGroup = document.getElementById("editDeviceTypeGroup");
+    const extraGroup = document.getElementById("editExtraCostGroup");
+    const extraInput = document.getElementById("editAccExtraCost");
+    const costLabel = document.getElementById("editAccCostLabel");
+
     if (platformHasSubtypes(account.platform)) {
         if (deviceGroup) deviceGroup.style.display = "block";
         document.getElementById("editAccDeviceType").value = account.deviceType;
@@ -2245,7 +3201,95 @@ function editAccount(id) {
         if (deviceGroup) deviceGroup.style.display = "none";
     }
 
+    const baseBanner = document.getElementById("editBaseEmailBanner");
+    const baseDisplay = document.getElementById("editBaseEmailDisplay");
+    const emailLabel = document.getElementById("editAccEmailLabel");
+    const pricingGrid = document.getElementById("editAccPricingGrid");
+    const costGroup = document.getElementById("editAccCostGroup");
+    const costInput = document.getElementById("editAccCost");
+    const legacyHint = document.getElementById("editAccLegacyCostHint");
+    const smartIncludedNote = document.getElementById("editSmartCostIncludedNote");
+
+    const emailInputEl = document.getElementById("editAccEmail");
+    const passInputEl = document.getElementById("editAccPassword");
+    if (emailInputEl) {
+        emailInputEl.readOnly = false;
+        emailInputEl.classList.remove("input-readonly");
+    }
+    if (passInputEl) {
+        passInputEl.readOnly = false;
+        passInputEl.classList.remove("input-readonly");
+    }
+
+    if (isSmartSubtype(account.platform, account.deviceType)) {
+        const pairedCommon = getPairedHybridAccount(account);
+        const hasLegacyCost = Number(account.cost || 0) > 0;
+        const cfg = getHybridConfig(account.platform);
+        const smartBaseLabel = cfg && cfg.baseWildcards > 1 ? `Hasta ${cfg.baseWildcards} perfiles Smart base` : "1 perfil Smart base";
+        const baseCreds = getBaseCredentialsForAccount(account);
+
+        if (extraGroup) extraGroup.style.display = "block";
+        if (extraInput) extraInput.value = Number(account.extraCost || 0);
+        if (baseBanner) baseBanner.style.display = "block";
+        if (baseDisplay) baseDisplay.textContent = baseCreds.email;
+
+        if (pairedCommon) {
+            if (emailLabel) emailLabel.textContent = "Correo Base (Comodín • editar en Común)";
+            if (emailInputEl) {
+                emailInputEl.value = baseCreds.email;
+                emailInputEl.readOnly = true;
+                emailInputEl.classList.add("input-readonly");
+            }
+            if (passInputEl) {
+                passInputEl.value = baseCreds.password;
+                passInputEl.readOnly = true;
+                passInputEl.classList.add("input-readonly");
+            }
+        } else {
+            if (emailLabel) emailLabel.textContent = "Correo Base (Comodín)";
+        }
+
+        if (pairedCommon && !hasLegacyCost) {
+            if (costGroup) costGroup.style.display = "none";
+            if (costInput) {
+                costInput.required = false;
+                costInput.value = 0;
+            }
+            if (pricingGrid) pricingGrid.className = "grid-2";
+            if (legacyHint) legacyHint.style.display = "none";
+            if (smartIncludedNote) {
+                smartIncludedNote.textContent = `💡 ${smartBaseLabel} ya está incluido en el costo de ${pairedCommon.deviceType} ($${Number(pairedCommon.cost || 0).toFixed(2)}). Este valor es aparte y solo se suma si ocupás un ➕ Miembro Extra.`;
+            }
+        } else {
+            if (costGroup) costGroup.style.display = "block";
+            if (costInput) costInput.required = true;
+            if (pricingGrid) pricingGrid.className = "grid-3";
+            if (costLabel) costLabel.textContent = pairedCommon ? "Costo Base (legacy)" : "Costo Mensual Base ($)";
+            if (legacyHint) legacyHint.style.display = pairedCommon && hasLegacyCost ? "block" : "none";
+            if (smartIncludedNote) {
+                smartIncludedNote.textContent = `💡 ${smartBaseLabel} ya está incluido en la cuenta base ($0 extra). Este valor es aparte y solo se suma si ocupás un ➕ Miembro Extra.`;
+            }
+        }
+    } else {
+        const isCommon = isCommonSubtype(account.platform, account.deviceType);
+        if (extraGroup) extraGroup.style.display = "none";
+        if (costGroup) costGroup.style.display = "block";
+        if (costInput) costInput.required = true;
+        if (pricingGrid) pricingGrid.className = "grid-3";
+        if (costLabel) costLabel.textContent = isCommon ? "Costo Cuenta Base ($)" : "Costo Mensual";
+        if (legacyHint) legacyHint.style.display = "none";
+        if (baseBanner) baseBanner.style.display = "none";
+        if (emailLabel) emailLabel.textContent = "Correo Electrónico";
+    }
+
     openModal("editAccountModal");
+}
+
+function zeroLegacySmartCost() {
+    const costInput = document.getElementById("editAccCost");
+    const legacyHint = document.getElementById("editAccLegacyCostHint");
+    if (costInput) costInput.value = 0;
+    if (legacyHint) legacyHint.style.display = "none";
 }
 
 document.getElementById("editAccountForm").addEventListener("submit", function (e) {
@@ -2255,26 +3299,62 @@ document.getElementById("editAccountForm").addEventListener("submit", function (
 
     if (account) {
         const oldEmail = account.email;
+        const oldBaseEmail = getAccountBaseEmailDisplay(account);
         const oldPassword = account.password;
         const newEmail = document.getElementById("editAccEmail").value.trim();
         const newPassword = document.getElementById("editAccPassword").value;
+        const isSmart = isSmartSubtype(account.platform, account.deviceType);
+        const isCommon = isCommonSubtype(account.platform, account.deviceType);
+
+        if (!account.baseEmail) account.baseEmail = oldBaseEmail;
 
         account.email = newEmail;
         account.password = newPassword;
         account.pricePerProfile = parseFloat(document.getElementById("editAccPrice").value);
-        account.cost = parseFloat(document.getElementById("editAccCost").value);
+        account.cost = parseFloat(document.getElementById("editAccCost").value) || 0;
         account.nextPayment = document.getElementById("editAccNextPayment").value;
+        if (isSmart) {
+            account.extraCost = parseFloat(document.getElementById("editAccExtraCost").value) || 0;
+        } else {
+            account.baseEmail = newEmail;
+            if (isCommon && (newEmail !== oldBaseEmail || newPassword !== oldPassword)) {
+                const cfg = getHybridConfig(account.platform);
+                const pairedSmart = appData.accounts.find(
+                    (a) => a.platform === account.platform && a.deviceType === cfg.smartSubtype && getAccountBaseEmail(a) === oldBaseEmail.toLowerCase()
+                );
+                if (pairedSmart) {
+                    pairedSmart.baseEmail = newEmail;
+                    pairedSmart.email = newEmail;
+                    pairedSmart.password = newPassword;
+                    (pairedSmart.profiles || []).forEach((p) => {
+                        if (p.occupied) syncClientAssignmentWithProfile(pairedSmart, p);
+                    });
+                }
+            }
+        }
 
         const emailChanged = newEmail !== oldEmail;
         const passwordChanged = newPassword !== oldPassword;
         let clientsUpdated = 0;
 
         if (emailChanged || passwordChanged) {
+            (account.profiles || []).forEach((p) => {
+                if (!p.occupied || !p.clientId) return;
+                const hadPerProfileCustom = !!(p.customEmail && p.customEmail.trim());
+                syncClientAssignmentWithProfile(account, p);
+                if (!hadPerProfileCustom) clientsUpdated++;
+            });
+
             appData.clients.forEach((client) => {
                 (client.assignments || []).forEach((ass) => {
-                    if (ass.accountEmail === oldEmail && ass.platform === account.platform) {
-                        if (platformHasSubtypes(account.platform) && ass.deviceType !== account.deviceType) return;
-                        if (emailChanged) ass.accountEmail = newEmail;
+                    if (ass.platform !== account.platform) return;
+                    if (platformHasSubtypes(account.platform) && ass.deviceType !== account.deviceType) return;
+                    if (ass.accountId === account.id) return;
+                    if (ass.accountEmail === oldEmail && !ass.usesDifferentEmail) {
+                        if (emailChanged) {
+                            ass.accountEmail = newEmail;
+                            if (!isSmart) ass.baseAccountEmail = newEmail;
+                        }
                         if (passwordChanged) ass.password = newPassword;
                         clientsUpdated++;
                     }
@@ -2359,9 +3439,7 @@ function reviewAndRepairAccounts() {
     if (!confirm(msg)) return;
 
     issues.forEach(({ profile }) => {
-        profile.occupied = false;
-        profile.clientId = null;
-        profile.expiryDate = null;
+        releaseProfileSlot(profile);
     });
 
     saveData().then(() => {
@@ -2434,7 +3512,8 @@ function renderAccounts() {
         if (accountPlatformFilter !== "ALL" && acc.platform !== accountPlatformFilter) return false;
         if (accountsOnlyFree && !acc.profiles.some(isProfileSellable)) return false;
         if (query) {
-            const hay = `${acc.platform} ${acc.deviceType || ""} ${acc.email}`.toLowerCase();
+            const customEmails = (acc.profiles || []).map((p) => p.customEmail || "").join(" ");
+            const hay = `${acc.platform} ${acc.deviceType || ""} ${acc.email} ${acc.baseEmail || ""} ${customEmails}`.toLowerCase();
             if (!hay.includes(query)) return false;
         }
         return true;
@@ -2445,29 +3524,50 @@ function renderAccounts() {
 
     appData.accounts.forEach((account) => {
         if (!platformHasSubtypes(account.platform)) return;
-        let group = groups.find((g) => g.platform === account.platform && g.email === account.email);
+        const baseKey = getAccountBaseEmail(account);
+        const baseDisplay = getAccountBaseEmailDisplay(account);
+        let group = groups.find((g) => g.platform === account.platform && g.baseKey === baseKey);
         if (!group) {
-            group = { platform: account.platform, email: account.email, accounts: [] };
+            group = { platform: account.platform, baseKey, email: baseDisplay, accounts: [] };
             groups.push(group);
         }
         group.accounts.push(account);
         groupedIds.add(account.id);
     });
 
-    let renderedCount = 0;
+    const displayEntries = [];
 
     groups.forEach((group) => {
         const filteredGroupAccounts = group.accounts.filter(matchesAccount);
         if (filteredGroupAccounts.length === 0) return;
-        grid.appendChild(buildGroupedAccountCard({ ...group, accounts: filteredGroupAccounts }));
-        renderedCount++;
+        displayEntries.push({
+            kind: "group",
+            platform: group.platform,
+            sortEmail: group.email,
+            data: { ...group, accounts: filteredGroupAccounts },
+        });
     });
 
     appData.accounts.forEach((account) => {
         if (groupedIds.has(account.id)) return;
         if (!matchesAccount(account)) return;
-        grid.appendChild(buildSingleAccountCard(account));
-        renderedCount++;
+        displayEntries.push({
+            kind: "single",
+            platform: account.platform,
+            sortEmail: getAccountBaseEmailDisplay(account),
+            data: account,
+        });
+    });
+
+    displayEntries.sort((a, b) => compareAccountsAlphabetically(a.platform, a.sortEmail, b.platform, b.sortEmail));
+
+    const renderedCount = displayEntries.length;
+    displayEntries.forEach((entry) => {
+        if (entry.kind === "group") {
+            grid.appendChild(buildGroupedAccountCard(entry.data));
+        } else {
+            grid.appendChild(buildSingleAccountCard(entry.data));
+        }
     });
 
     if (renderedCount === 0) {
@@ -2481,6 +3581,7 @@ function renderAccounts() {
 }
 
 function buildProfileSlotsHtml(account) {
+    const extraUnit = getAccountExtraCostUnit(account);
     let html = '<div class="profile-slots">';
     account.profiles.forEach((profile, idx) => {
         let className, title, clickHandler;
@@ -2496,13 +3597,22 @@ function buildProfileSlotsHtml(account) {
             title = "🔒 No se vende (click para habilitar)";
             clickHandler = `onclick="toggleProfileBlock(${account.id}, ${profile.number})"`;
         } else {
-            className = "slot-available";
-            title = "Disponible (click para no vender este perfil)";
+            className = profile.isExtra ? "slot-extra-available" : "slot-available";
+            title = profile.isExtra
+                ? `➕ Miembro Extra libre (costo $0 hoy${extraUnit > 0 ? "; suma +$" + extraUnit.toFixed(0) + "/mes al venderse" : ""} • click para bloquear)`
+                : "Disponible base (click para no vender este perfil)";
             clickHandler = `onclick="toggleProfileBlock(${account.id}, ${profile.number})"`;
         }
-        const wildcardClass = profile.wildcard ? " slot-wildcard" : "";
-        const wildcardTitle = profile.wildcard ? " • 🔀 Comodín (puede moverse a la otra sección)" : "";
-        html += `<div class="profile-slot ${className}${wildcardClass}" title="${title}${wildcardTitle}" ${clickHandler}>${idx + 1}</div>`;
+        const hasCustomEmail = !!(profile.customEmail && profile.customEmail.trim().toLowerCase() !== getAccountBaseEmail(account));
+        const customEmailClass = hasCustomEmail ? " slot-custom-email" : "";
+        const customEmailTitle = hasCustomEmail ? ` • 📧 Usa otro correo: ${profile.customEmail.trim()}` : "";
+        const tagClass = profile.isExtra ? " slot-extra" : profile.wildcard ? " slot-wildcard" : "";
+        const tagTitle = profile.isExtra
+            ? (profile.occupied ? ` • ➕ Miembro Extra activo${extraUnit > 0 ? " (+$" + extraUnit.toFixed(0) + "/mes)" : ""}` : "")
+            : profile.wildcard
+                ? " • 🔀 Comodín base ($0 extra, movible entre Común y Smart)"
+                : "";
+        html += `<div class="profile-slot ${className}${tagClass}${customEmailClass}" title="${title}${tagTitle}${customEmailTitle}" ${clickHandler}>${idx + 1}</div>`;
     });
     html += "</div>";
     return html;
@@ -2551,6 +3661,9 @@ function buildGroupedAccountCard(group) {
         (a, b) => subtypeOrder.indexOf(a.deviceType) - subtypeOrder.indexOf(b.deviceType),
     );
 
+    const totalGroupCost = orderedAccounts.reduce((s, a) => s + getAccountMonthlyCost(a), 0);
+    const totalGroupExtrasOccupied = orderedAccounts.reduce((s, a) => s + getAccountOccupiedExtras(a), 0);
+
     const card = document.createElement("div");
     card.className = "platform-card platform-card-grouped";
 
@@ -2558,25 +3671,87 @@ function buildGroupedAccountCard(group) {
     orderedAccounts.forEach((account, idx) => {
         const sellableProfiles = account.profiles.filter(isProfileSellable).length;
         const blockedProfiles = account.profiles.filter((p) => !p.occupied && p.blocked).length;
-        const wildcardProfiles = account.profiles.filter((p) => p.wildcard);
+        const wildcardProfiles = account.profiles.filter((p) => p.wildcard && !p.isExtra);
         const freeWildcardCount = wildcardProfiles.filter(isProfileSellable).length;
-        const hasWildcardConfig = getWildcardCountFor(account.platform, account.deviceType) > 0 || wildcardProfiles.length > 0;
+        const totalExtras = getAccountTotalExtras(account);
+        const occupiedExtras = getAccountOccupiedExtras(account);
+        const extraUnit = getAccountExtraCostUnit(account);
+        const sectionCost = getAccountMonthlyCost(account);
+
+        const isSmartSec = isSmartSubtype(account.platform, account.deviceType);
+        const legacySmartBase = isSmartSec ? Number(account.cost || 0) : 0;
+        let costChip;
+        if (isSmartSec) {
+            if (occupiedExtras > 0 && extraUnit > 0) {
+                costChip = `+$${(occupiedExtras * extraUnit).toFixed(0)} extra`;
+            } else if (legacySmartBase > 0) {
+                costChip = `$${legacySmartBase.toFixed(0)} ⚠️`;
+            } else if (extraUnit > 0) {
+                costChip = `Base $0 • +$${extraUnit.toFixed(0)}/ex`;
+            } else {
+                costChip = "Base incluido";
+            }
+        } else {
+            costChip = `$${sectionCost.toFixed(0)} base`;
+        }
+
+        let altCredsHtml = "";
+        if (isSmartSec) {
+            const altItems = [];
+            (account.profiles || []).forEach((p, pIdx) => {
+                if (!p.isExtra) return;
+                if (!p.customEmail || !p.customEmail.trim()) return;
+                if (p.customEmail.trim().toLowerCase() === getAccountBaseEmail(account)) return;
+                const ownerTag = p.customCredOwner === "client_email"
+                    ? '<span class="smart-alt-cred-tag tag-client">👤 Correo del cliente</span>'
+                    : '<span class="smart-alt-cred-tag">⚠️ Otro Gmail</span>';
+                const occClient = p.occupied && p.clientId ? appData.clients.find((c) => c.pin === p.clientId) : null;
+                const slotLabel = `#${pIdx + 1} ➕${occClient ? ` • ${occClient.firstName || occClient.name}` : ""}`;
+                altItems.push(`
+                    <div class="smart-alt-cred-item">
+                        <div class="smart-alt-cred-top">
+                            <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                <strong style="color: var(--text-primary);">${slotLabel}</strong>
+                                ${ownerTag}
+                            </div>
+                            <div style="display: flex; gap: 4px;">
+                                <button type="button" class="btn-copy-sm" style="padding: 2px 7px; font-size: 10.5px;" onclick="copySmartProfileCredentials(${account.id}, ${p.number})" title="Copiar credenciales de este Miembro Extra">📋</button>
+                                <button type="button" class="btn-copy-sm" style="padding: 2px 7px; font-size: 10.5px;" onclick="openSmartProfileCredsModal(${account.id}, ${p.number})" title="Editar correo/clave de este Miembro Extra">✏️</button>
+                            </div>
+                        </div>
+                        <div class="smart-alt-cred-row">
+                            <span>📧 ${p.customEmail.trim()}</span>
+                            <span style="color: #fcd34d;">🔑 ${(p.customCredOwner === "client_email" && (p.clientManagesPassword || !(p.customPassword && p.customPassword.trim()))) ? "A cargo del cliente" : (p.customPassword || "—")}</span>
+                        </div>
+                    </div>
+                `);
+            });
+
+            if (altItems.length > 0) {
+                altCredsHtml = `<div class="smart-alt-creds-list">${altItems.join("")}</div>`;
+            }
+        }
+
         sectionsHtml += `
             <div class="account-subsection"${idx > 0 ? ' style="margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--border-strong);"' : ""}>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
                     <span class="platform-subtype">${account.deviceType}</span>
                     <div style="display: flex; align-items: center; gap: 6px;">
                         <span class="highlight-primary" style="font-size: 12px; font-family: var(--font-mono);">$${account.pricePerProfile.toFixed(2)}</span>
-                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">($${account.cost.toFixed(0)})</span>
-                        ${hasWildcardConfig ? `<button type="button" class="btn btn-ghost btn-icon" onclick="moveWildcardProfile(${account.id})" title="Mover un comodín libre hacia la otra sección">🔀</button>` : ""}
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);" title="Costo mensual real de esta sección">(${costChip})</span>
+                        ${isSmartSec ? `<button type="button" class="btn btn-ghost btn-icon" onclick="openWildcardManagerModal(${account.id})" title="Elegir o intercambiar quién usa el Comodín base vs Miembros Extra">🎯</button>` : ""}
+                        ${isSmartSec && totalExtras > 0 ? `<button type="button" class="btn btn-ghost btn-icon" onclick="openSmartProfileCredsModal(${account.id})" title="Editar correo/contraseña de Miembros Extra">🔑</button>` : ""}
+                        ${wildcardProfiles.length > 0 ? `<button type="button" class="btn btn-ghost btn-icon" onclick="moveWildcardProfile(${account.id})" title="Mover comodín libre entre Común y Smart (si no existe Smart, la crea sola)">🔀</button>` : ""}
                         <button type="button" class="btn btn-secondary btn-icon" onclick="editAccount(${account.id})" title="Editar cuenta">✏️</button>
                     </div>
                 </div>
                 ${buildProfileSlotsHtml(account)}
+                ${altCredsHtml}
                 <div style="margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--text-muted); gap: 8px; flex-wrap: wrap;">
                     <span>Pago: <span class="date-display">${formatDate(account.nextPayment)}</span></span>
                     <div style="display: flex; gap: 5px; flex-wrap: wrap;">
-                        ${wildcardProfiles.length > 0 ? `<span class="badge" style="background: rgba(168,85,247,0.16); color: #c084fc; border: 1px solid rgba(168,85,247,0.35);">🔀 ${freeWildcardCount}/${wildcardProfiles.length}</span>` : ""}
+                        ${wildcardProfiles.length > 0 ? `<span class="badge" style="background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" title="Comodines base libres/totales">🔀 ${freeWildcardCount}/${wildcardProfiles.length}</span>` : ""}
+                        ${totalExtras > 0 ? `<span class="badge ${occupiedExtras > 0 ? "badge-extra-active" : "badge-extra"}" title="Miembros Extra ocupados/máximos${extraUnit > 0 ? " ($" + extraUnit.toFixed(0) + " c/u)" : ""}">➕ ${occupiedExtras}/${totalExtras}</span>` : ""}
                         ${blockedProfiles > 0 ? `<span class="badge badge-warning">🔒 ${blockedProfiles}</span>` : ""}
                         <span class="badge ${sellableProfiles > 0 ? "badge-success" : "badge-danger"}">${sellableProfiles} libres</span>
                     </div>
@@ -2593,6 +3768,10 @@ function buildGroupedAccountCard(group) {
                     <div>${group.platform}</div>
                     <div style="font-size: 11.5px; color: var(--text-secondary); font-weight: 500; word-break: break-all;">${group.email}</div>
                 </div>
+            </div>
+            <div style="text-align: right; flex-shrink: 0;">
+                <div style="font-size: 12px; font-family: var(--font-mono); color: #fda4af; font-weight: 700;" title="Costo mensual real (Base + Extras ocupados)">💸 $${totalGroupCost.toFixed(0)}/m</div>
+                ${totalGroupExtrasOccupied > 0 ? `<div style="font-size: 10.5px; color: #fcd34d;">+${totalGroupExtrasOccupied} extra${totalGroupExtrasOccupied > 1 ? "s" : ""}</div>` : ""}
             </div>
         </div>
         ${sectionsHtml}
@@ -2623,6 +3802,7 @@ function moveWildcardProfile(accountId) {
     const account = appData.accounts.find((a) => a.id === accountId);
     if (!account) return;
 
+    const cfg = getHybridConfig(account.platform);
     const subtypes = Object.keys((PLATFORM_CONFIG[account.platform] || {}).subtypes || {});
     const otherDeviceType = subtypes.find((s) => s !== account.deviceType);
     if (!otherDeviceType) {
@@ -2630,26 +3810,55 @@ function moveWildcardProfile(accountId) {
         return;
     }
 
-    const freeWildcard = account.profiles.find((p) => p.wildcard && isProfileSellable(p));
+    const freeWildcard = account.profiles.find((p) => p.wildcard && !p.isExtra && isProfileSellable(p));
     if (!freeWildcard) {
-        alert(`⚠️ No hay perfiles comodín libres en ${account.deviceType} para mover. Si alguno está ocupado, esperá a que se libere.`);
+        alert(`⚠️ No hay perfiles comodín base libres en ${account.deviceType} para mover (los ➕ Miembros Extra son solo Smart y no se mueven).`);
         return;
     }
 
+    const baseKey = getAccountBaseEmail(account);
+    const baseDisplay = getAccountBaseEmailDisplay(account);
     const pairedAccount = appData.accounts.find(
-        (a) => a.platform === account.platform && a.email === account.email && a.deviceType === otherDeviceType
+        (a) => a.platform === account.platform && getAccountBaseEmail(a) === baseKey && a.deviceType === otherDeviceType
     );
+
+    // Si pasamos de Común → Smart y todavía NO existe la sección Smart, se crea automáticamente
     if (!pairedAccount) {
-        alert(`⚠️ Todavía no existe la cuenta de ${otherDeviceType} para ${account.email}. Creala primero desde "+ Nueva Cuenta" con el mismo email.`);
+        if (cfg && otherDeviceType === cfg.smartSubtype) {
+            const savedSmart = getSavedSmartPricing(account.platform);
+            if (!savedSmart) {
+                document.getElementById("autoSmartSourceAccountId").value = account.id;
+                document.getElementById("autoSmartSetupTitle").textContent = `✨ Configurar ${account.platform} (${cfg.smartSubtype}) — 1ra vez`;
+                document.getElementById("autoSmartSetupDesc").textContent =
+                    `Todavía no hay ningún precio de ${cfg.smartSubtype} registrado para ${account.platform}. Guardalo ahora y todas las próximas cuentas crearán ${cfg.smartSubtype} automáticamente con este valor (después podés modificarlo cuando quieras).`;
+                document.getElementById("autoSmartPriceLabel").textContent = `Precio de venta por perfil ${cfg.smartSubtype} ($)`;
+                document.getElementById("autoSmartPrice").value = "";
+                document.getElementById("autoSmartExtraCost").value = 0;
+                openModal("autoSmartSetupModal");
+                return;
+            }
+
+            const extraNote = cfg.extraSmart > 0
+                ? ` + ${cfg.extraSmart} ➕ Miembro${cfg.extraSmart > 1 ? "s" : ""} Extra`
+                : "";
+            const costNote = savedSmart.extraCost > 0 ? ` • Extra: +$${savedSmart.extraCost.toFixed(0)}/m` : "";
+            if (!confirm(`¿Mover comodín a ${cfg.smartSubtype} en ${baseDisplay}?\n\nSe creará automáticamente la sección ${cfg.smartSubtype} (1 comodín base${extraNote}) a $${savedSmart.price.toFixed(2)}/perfil${costNote}.`)) {
+                return;
+            }
+            executeAutoCreateSmartAndMoveWildcard(account, savedSmart.price, savedSmart.extraCost);
+            return;
+        }
+
+        alert(`⚠️ Todavía no existe la cuenta de ${otherDeviceType} para ${baseDisplay}. Creala primero desde "+ Nueva Cuenta".`);
         return;
     }
 
-    if (!confirm(`¿Mover un perfil comodín de ${account.deviceType} a ${otherDeviceType}?\n\n${account.email}`)) {
+    if (!confirm(`¿Mover un perfil comodín base ($0 extra) de ${account.deviceType} a ${otherDeviceType}?\n\n${baseDisplay}`)) {
         return;
     }
 
     account.profiles = account.profiles.filter((p) => p !== freeWildcard);
-    account.maxProfiles = (account.maxProfiles || account.profiles.length + 1) - 1;
+    account.maxProfiles = account.profiles.length;
 
     const nextNumber = pairedAccount.profiles.reduce((max, p) => Math.max(max, p.number), 0) + 1;
     pairedAccount.profiles.push({
@@ -2659,13 +3868,602 @@ function moveWildcardProfile(accountId) {
         expiryDate: null,
         blocked: false,
         wildcard: true,
+        isExtra: false,
     });
-    pairedAccount.maxProfiles = (pairedAccount.maxProfiles || pairedAccount.profiles.length - 1) + 1;
+    pairedAccount.maxProfiles = pairedAccount.profiles.length;
 
     saveData().then(() => {
         updateAllViews();
         showNotification(`✅ Comodín movido: ${account.deviceType} → ${otherDeviceType}`, "success");
     });
+}
+
+function executeAutoCreateSmartAndMoveWildcard(commonAccount, smartPrice, smartExtraCost) {
+    const cfg = getHybridConfig(commonAccount.platform);
+    if (!cfg) return;
+
+    const freeWildcard = commonAccount.profiles.find((p) => p.wildcard && !p.isExtra && isProfileSellable(p));
+    if (!freeWildcard) {
+        alert("⚠️ No se encontró un comodín libre para mover.");
+        return;
+    }
+
+    const baseDisplay = getAccountBaseEmailDisplay(commonAccount);
+    if (!commonAccount.baseEmail) commonAccount.baseEmail = baseDisplay;
+
+    commonAccount.profiles = commonAccount.profiles.filter((p) => p !== freeWildcard);
+    commonAccount.maxProfiles = commonAccount.profiles.length;
+
+    const smartProfiles = [
+        {
+            number: 1,
+            occupied: false,
+            clientId: null,
+            expiryDate: null,
+            blocked: false,
+            wildcard: true,
+            isExtra: false,
+        },
+        ...Array(cfg.extraSmart).fill(null).map((_, i) => ({
+            number: i + 2,
+            occupied: false,
+            clientId: null,
+            expiryDate: null,
+            blocked: false,
+            wildcard: false,
+            isExtra: true,
+        })),
+    ];
+
+    appData.accounts.push({
+        id: Date.now(),
+        platform: commonAccount.platform,
+        deviceType: cfg.smartSubtype,
+        baseEmail: baseDisplay,
+        email: commonAccount.email,
+        password: commonAccount.password,
+        maxProfiles: smartProfiles.length,
+        cost: 0,
+        extraCost: Number(smartExtraCost || 0),
+        pricePerProfile: Number(smartPrice),
+        nextPayment: commonAccount.nextPayment,
+        profiles: smartProfiles,
+    });
+
+    saveData().then(() => {
+        updateAllViews();
+        showNotification(`✨ Sección ${cfg.smartSubtype} de ${commonAccount.platform} creada automáticamente y comodín movido`, "success");
+    });
+}
+
+document.getElementById("autoSmartSetupForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    const accountId = parseInt(document.getElementById("autoSmartSourceAccountId").value, 10);
+    const price = parseFloat(document.getElementById("autoSmartPrice").value);
+    const extraCost = parseFloat(document.getElementById("autoSmartExtraCost").value) || 0;
+
+    if (isNaN(price) || price < 0) {
+        alert("⚠️ Ingresá un precio de venta válido para Smart.");
+        return;
+    }
+
+    const commonAccount = appData.accounts.find((a) => a.id === accountId);
+    if (!commonAccount) {
+        closeModal("autoSmartSetupModal");
+        return;
+    }
+
+    const cfg = getHybridConfig(commonAccount.platform);
+    if (!appData.platformDefaults) appData.platformDefaults = {};
+    const defKey = getPlatformDefaultKey(commonAccount.platform, cfg.smartSubtype);
+    appData.platformDefaults[defKey] = {
+        price,
+        cost: 0,
+        extraCost,
+    };
+
+    closeModal("autoSmartSetupModal");
+    executeAutoCreateSmartAndMoveWildcard(commonAccount, price, extraCost);
+});
+
+// =========================================================
+// Credenciales Alternativas en Perfiles Smart
+// =========================================================
+
+function openWildcardManagerModal(accountId) {
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+
+    document.getElementById("wildcardMgrAccountId").value = account.id;
+    document.getElementById("wildcardMgrTitle").textContent = `🎯 Elegir Comodín — ${account.platform} (${account.deviceType})`;
+    document.getElementById("wildcardMgrBaseEmail").textContent = getBaseCredentialsForAccount(account).email;
+
+    renderWildcardManagerContent(account);
+    openModal("wildcardManagerModal");
+}
+
+function openWildcardManagerForClientPin(pin, assignmentIndex) {
+    const client = appData.clients.find((c) => c.pin === pin);
+    if (!client || !client.assignments) return;
+    const ass = client.assignments[assignmentIndex];
+    if (!ass) return;
+    const found = findAssignedProfile(client, ass);
+    if (!found) {
+        alert("⚠️ No se encontró la cuenta Smart vinculada.");
+        return;
+    }
+    openWildcardManagerModal(found.account.id);
+}
+
+function renderWildcardManagerContent(account) {
+    const container = document.getElementById("wildcardMgrContent");
+    if (!container || !account) return;
+
+    const profiles = account.profiles || [];
+    const baseSlots = profiles.map((p, idx) => ({ p, idx })).filter(({ p }) => !p.isExtra);
+    const extraSlots = profiles.map((p, idx) => ({ p, idx })).filter(({ p }) => p.isExtra);
+    const freeBaseSlots = baseSlots.filter(({ p }) => isProfileSellable(p));
+    const freeExtraSlots = extraSlots.filter(({ p }) => isProfileSellable(p));
+    const extraUnit = getAccountExtraCostUnit(account);
+    const baseCreds = getBaseCredentialsForAccount(account);
+
+    let html = "";
+
+    // Bloque 1: Comodín(es) Base
+    html += `<div class="wildcard-mgr-section">`;
+    html += `<div class="wildcard-mgr-title" style="color: #93c5fd;">
+        <span>🔀 Comodín Base (correo base • $0 extra)</span>
+        <span>${baseSlots.length} cupo${baseSlots.length === 1 ? "" : "s"}</span>
+    </div>`;
+
+    if (baseSlots.length === 0) {
+        const pairedCommon = getPairedHybridAccount(account);
+        const commonHasFreeWildcard = pairedCommon && (pairedCommon.profiles || []).some((p) => p.wildcard && !p.isExtra && isProfileSellable(p));
+        html += `<div style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.45;">
+            El comodín base está actualmente en la sección Común.
+            ${commonHasFreeWildcard ? `<div style="margin-top: 8px;"><button type="button" class="btn btn-primary" style="padding: 6px 12px; font-size: 12px;" onclick="closeModal('wildcardManagerModal'); moveWildcardProfile(${pairedCommon.id});">🔀 Traer Comodín a ${account.deviceType}</button></div>` : ""}
+        </div>`;
+    } else {
+        baseSlots.forEach(({ p, idx }) => {
+            const client = p.occupied && p.clientId ? appData.clients.find((c) => c.pin === p.clientId) : null;
+            const statusHtml = p.occupied
+                ? `<strong style="color: var(--text-primary);">👤 ${client ? client.name : "PIN " + p.clientId}</strong> <span style="font-family: var(--font-mono); font-size: 11px; color: #fda4af;">(PIN ${p.clientId})</span>`
+                : p.blocked
+                    ? `<span style="color: #fcd34d;">🔒 Bloqueado</span>`
+                    : `<span style="color: #34d399; font-weight: 600;">🟢 Libre</span>`;
+
+            let actions = "";
+            if (p.occupied && freeExtraSlots.length > 0) {
+                actions += `<button type="button" class="btn btn-secondary" style="padding: 6px 10px; font-size: 11.5px;" onclick="transferSmartSlot(${account.id}, ${p.number}, ${freeExtraSlots[0].p.number})" title="Pasar a este cliente al Miembro Extra libre y dejar libre el Comodín">⬇️ Pasar a Extra</button>`;
+            }
+
+            html += `
+                <div class="wildcard-slot-row">
+                    <div class="wildcard-slot-info">
+                        <div style="font-size: 13px;"><strong>Perfil #${idx + 1}</strong> • ${statusHtml}</div>
+                        <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono);">📧 ${baseCreds.email} (fijo)</div>
+                    </div>
+                    <div class="wildcard-slot-actions">${actions}</div>
+                </div>
+            `;
+        });
+    }
+    html += `</div>`;
+
+    // Bloque 2: Miembros Extra
+    html += `<div class="wildcard-mgr-section section-extra">`;
+    html += `<div class="wildcard-mgr-title" style="color: #d8b4fe;">
+        <span>➕ Miembros Extra (${extraUnit > 0 ? "+$" + extraUnit.toFixed(0) + "/m al ocuparse • " : ""}correo editable)</span>
+        <span>${extraSlots.length} cupo${extraSlots.length === 1 ? "" : "s"}</span>
+    </div>`;
+
+    if (extraSlots.length === 0) {
+        html += `<div style="font-size: 12.5px; color: var(--text-muted);">Esta cuenta no tiene cupos de Miembro Extra.</div>`;
+    } else {
+        extraSlots.forEach(({ p, idx }) => {
+            const client = p.occupied && p.clientId ? appData.clients.find((c) => c.pin === p.clientId) : null;
+            const creds = getEffectiveProfileCredentials(account, p);
+            const statusHtml = p.occupied
+                ? `<strong style="color: var(--text-primary);">👤 ${client ? client.name : "PIN " + p.clientId}</strong> <span style="font-family: var(--font-mono); font-size: 11px; color: #fda4af;">(PIN ${p.clientId})</span>`
+                : p.blocked
+                    ? `<span style="color: #fcd34d;">🔒 Bloqueado</span>`
+                    : `<span style="color: #34d399; font-weight: 600;">🟢 Libre</span>`;
+
+            let actions = "";
+            if (p.occupied) {
+                if (freeBaseSlots.length > 0) {
+                    actions += `<button type="button" class="btn btn-primary" style="padding: 6px 10px; font-size: 11.5px;" onclick="transferSmartSlot(${account.id}, ${p.number}, ${freeBaseSlots[0].p.number})" title="Pasar a este cliente al Comodín base (pasa a usar correo base y libera el Miembro Extra)">⬆️ Pasar a Comodín</button>`;
+                } else if (baseSlots.some(({ p: bp }) => bp.occupied)) {
+                    baseSlots.filter(({ p: bp }) => bp.occupied).forEach(({ p: bp }) => {
+                        const baseClient = appData.clients.find((c) => c.pin === bp.clientId);
+                        const shortName = baseClient ? (baseClient.firstName || baseClient.name) : `PIN ${bp.clientId}`;
+                        actions += `<button type="button" class="btn btn-warning" style="padding: 6px 10px; font-size: 11.5px;" onclick="transferSmartSlot(${account.id}, ${p.number}, ${bp.number})" title="Intercambiar puestos entre este cliente y ${shortName}">🔄 Cambiar con ${shortName}</button>`;
+                    });
+                }
+            }
+            actions += `<button type="button" class="btn btn-ghost" style="padding: 6px 9px; font-size: 11.5px;" onclick="openSmartProfileCredsModal(${account.id}, ${p.number})" title="Editar correo y contraseña de este Miembro Extra">🔑 Correo</button>`;
+
+            const ownerBadge = creds.usesDifferentEmail
+                ? (creds.ownerType === "client_email" ? "👤 Cliente" : "📧 Otro Gmail")
+                : "🏠 Base";
+
+            html += `
+                <div class="wildcard-slot-row">
+                    <div class="wildcard-slot-info">
+                        <div style="font-size: 13px;"><strong>Perfil #${idx + 1}</strong> • ${statusHtml}</div>
+                        <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono);">📧 ${creds.email} <span style="opacity: 0.85;">(${ownerBadge})</span></div>
+                    </div>
+                    <div class="wildcard-slot-actions">${actions}</div>
+                </div>
+            `;
+        });
+    }
+    html += `</div>`;
+
+    container.innerHTML = html;
+}
+
+function findAssignmentForSlot(client, account, profileNumber) {
+    if (!client || !Array.isArray(client.assignments)) return null;
+    return client.assignments.find((a) => {
+        if (a.platform !== account.platform) return false;
+        if (platformHasSubtypes(account.platform) && a.deviceType !== account.deviceType) return false;
+        if (a.profileNumber !== profileNumber) return false;
+        if (a.accountId && a.accountId === account.id) return true;
+        const aBase = (a.baseAccountEmail || a.accountEmail || "").trim().toLowerCase();
+        return aBase === getAccountBaseEmail(account) || (a.accountEmail || "").trim().toLowerCase() === (account.email || "").trim().toLowerCase();
+    }) || null;
+}
+
+function transferSmartSlot(accountId, fromProfileNumber, toProfileNumber) {
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+
+    const fromProf = (account.profiles || []).find((p) => p.number === fromProfileNumber);
+    const toProf = (account.profiles || []).find((p) => p.number === toProfileNumber);
+    if (!fromProf || !toProf || fromProf === toProf || !fromProf.occupied) return;
+
+    const fromClient = appData.clients.find((c) => c.pin === fromProf.clientId);
+    const toClient = toProf.occupied ? appData.clients.find((c) => c.pin === toProf.clientId) : null;
+    const fromAss = findAssignmentForSlot(fromClient, account, fromProf.number);
+    const toAss = toClient ? findAssignmentForSlot(toClient, account, toProf.number) : null;
+
+    const fromLabel = fromClient ? fromClient.name : `PIN ${fromProf.clientId}`;
+    const toLabel = toClient ? toClient.name : `PIN ${toProf.clientId}`;
+
+    if (toProf.occupied) {
+        const msg = `¿Intercambiar los puestos en ${account.platform} (${account.deviceType})?
+
+` +
+            `• ${fromLabel} → ${toProf.isExtra ? "➕ Miembro Extra (correo editable)" : "🔀 Comodín Base (correo base)"}
+` +
+            `• ${toLabel} → ${fromProf.isExtra ? "➕ Miembro Extra (correo editable)" : "🔀 Comodín Base (correo base)"}
+
+` +
+            `Quien pase al Comodín usará el correo de la cuenta base.`;
+        if (!confirm(msg)) return;
+    } else {
+        const destName = toProf.isExtra ? "➕ Miembro Extra (correo editable, suma costo extra)" : "🔀 Comodín Base (correo base, $0 extra)";
+        if (!confirm(`¿Mover a ${fromLabel} a ${destName}?`)) return;
+    }
+
+    // Limpiar correos personales de clientes que salen de un Miembro Extra para no cruzar credenciales entre clientes
+    if (fromProf.isExtra && fromProf.customCredOwner === "client_email") {
+        delete fromProf.customEmail;
+        delete fromProf.customPassword;
+        delete fromProf.customCredOwner;
+        delete fromProf.clientManagesPassword;
+    }
+    if (toProf.occupied && toProf.isExtra && toProf.customCredOwner === "client_email") {
+        delete toProf.customEmail;
+        delete toProf.customPassword;
+        delete toProf.customCredOwner;
+        delete toProf.clientManagesPassword;
+    }
+
+    if (toProf.occupied) {
+        const tmpClientId = fromProf.clientId;
+        const tmpExpiry = fromProf.expiryDate;
+
+        fromProf.clientId = toProf.clientId;
+        fromProf.expiryDate = toProf.expiryDate;
+
+        toProf.clientId = tmpClientId;
+        toProf.expiryDate = tmpExpiry;
+
+        if (fromAss) fromAss.profileNumber = toProf.number;
+        if (toAss) toAss.profileNumber = fromProf.number;
+
+        syncClientAssignmentWithProfile(account, fromProf);
+        syncClientAssignmentWithProfile(account, toProf);
+    } else {
+        toProf.occupied = true;
+        toProf.blocked = false;
+        toProf.clientId = fromProf.clientId;
+        toProf.expiryDate = fromProf.expiryDate;
+
+        releaseProfileSlot(fromProf);
+
+        if (fromAss) fromAss.profileNumber = toProf.number;
+        syncClientAssignmentWithProfile(account, toProf);
+    }
+
+    saveData().then(() => {
+        renderWildcardManagerContent(account);
+        updateAllViews();
+        if (editingClientPin) {
+            const editingClient = appData.clients.find((c) => c.pin === editingClientPin);
+            if (editingClient && document.getElementById("editClientModal").classList.contains("active")) {
+                renderEditCurrentAssignments(editingClient);
+            }
+        }
+        const searchInput = document.getElementById("clientSearch");
+        if (searchInput && searchInput.value.trim().length >= 2) {
+            searchClients();
+        }
+        showNotification(
+            toClient
+                ? `🔄 Intercambio realizado entre ${fromLabel} y ${toLabel}`
+                : `✅ ${fromLabel} movido a ${toProf.isExtra ? "➕ Miembro Extra" : "🔀 Comodín Base"}`,
+            "success"
+        );
+    });
+}
+
+function openSmartProfileCredsModal(accountId, preselectProfileNumber) {
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+
+    const extraProfiles = (account.profiles || [])
+        .map((p, idx) => ({ p, idx }))
+        .filter(({ p }) => p.isExtra);
+
+    if (extraProfiles.length === 0) {
+        alert("ℹ️ Esta cuenta no tiene Miembros Extra. El Comodín siempre usa el correo y contraseña de la cuenta base.");
+        return;
+    }
+
+    document.getElementById("smartCredsAccountId").value = account.id;
+    document.getElementById("smartCredsModalTitle").textContent = `🔑 Miembros Extra — ${account.platform}`;
+    document.getElementById("smartCredsBaseEmail").textContent = getBaseCredentialsForAccount(account).email;
+
+    const select = document.getElementById("smartCredsProfileSelect");
+    select.innerHTML = extraProfiles.map(({ p, idx }) => {
+        const occClient = p.occupied && p.clientId ? appData.clients.find((c) => c.pin === p.clientId) : null;
+        const occText = occClient ? `Ocupado: ${occClient.name} (PIN ${occClient.pin})` : p.occupied ? `Ocupado (PIN ${p.clientId})` : "Libre";
+        const altMark = p.customEmail && p.customEmail.trim() ? " • 📧 Otro correo" : "";
+        return `<option value="${p.number}">Perfil #${idx + 1} (➕ Miembro Extra) — ${occText}${altMark}</option>`;
+    }).join("");
+
+    if (preselectProfileNumber != null && extraProfiles.some(({ p }) => p.number === preselectProfileNumber)) {
+        select.value = String(preselectProfileNumber);
+    }
+
+    onSmartCredsProfileChange();
+    openModal("smartProfileCredsModal");
+}
+
+function openSmartCredsForClientPin(pin, assignmentIndex) {
+    const client = appData.clients.find((c) => c.pin === pin);
+    if (!client || !client.assignments) return;
+    const ass = client.assignments[assignmentIndex];
+    if (!ass) return;
+
+    const found = findAssignedProfile(client, ass);
+    if (!found) {
+        alert("⚠️ No se encontró la cuenta vinculada a esta suscripción.");
+        return;
+    }
+    if (!found.profile.isExtra) {
+        alert("ℹ️ Este cliente está en el 🔀 Comodín Base, que siempre usa el correo de la cuenta base. Si necesita otro correo, pasalo a un ➕ Miembro Extra desde 🎯 Comodín.");
+        return;
+    }
+    openSmartProfileCredsModal(found.account.id, found.profile.number);
+}
+
+function openSmartCredsForAssignment(assignmentIndex) {
+    openSmartCredsForClientPin(editingClientPin, assignmentIndex);
+}
+
+function onSmartCredsProfileChange() {
+    const accountId = parseInt(document.getElementById("smartCredsAccountId").value, 10);
+    const profileNumber = parseInt(document.getElementById("smartCredsProfileSelect").value, 10);
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const profile = (account.profiles || []).find((p) => p.number === profileNumber);
+    if (!profile) return;
+
+    const modeSelect = document.getElementById("smartCredsMode");
+    const emailInput = document.getElementById("smartCredsEmail");
+    const passInput = document.getElementById("smartCredsPassword");
+    const ownPassChk = document.getElementById("smartCredsClientOwnPass");
+
+    if (profile.customEmail && profile.customEmail.trim()) {
+        const isClientMode = profile.customCredOwner === "client_email";
+        modeSelect.value = isClientMode ? "client_email" : "other_gmail";
+        emailInput.value = profile.customEmail.trim();
+        const isClientManaged = isClientMode && (!!profile.clientManagesPassword || !(profile.customPassword && String(profile.customPassword).trim()));
+        if (ownPassChk) ownPassChk.checked = isClientManaged;
+        passInput.value = isClientManaged ? "" : (profile.customPassword || "");
+    } else {
+        modeSelect.value = "base";
+        emailInput.value = "";
+        passInput.value = "";
+        if (ownPassChk) ownPassChk.checked = false;
+    }
+
+    onSmartCredsModeChange();
+}
+
+function onSmartCredsClientOwnPassChange() {
+    const mode = document.getElementById("smartCredsMode").value;
+    const ownPassChk = document.getElementById("smartCredsClientOwnPass");
+    const passGroup = document.getElementById("smartCredsPasswordGroup");
+    const passInput = document.getElementById("smartCredsPassword");
+
+    if (mode === "client_email" && ownPassChk && ownPassChk.checked) {
+        if (passGroup) passGroup.style.display = "none";
+        if (passInput) passInput.required = false;
+    } else {
+        if (passGroup) passGroup.style.display = "block";
+        if (passInput) passInput.required = false;
+    }
+}
+
+function onSmartCredsModeChange() {
+    const mode = document.getElementById("smartCredsMode").value;
+    const fields = document.getElementById("smartCredsCustomFields");
+    const emailInput = document.getElementById("smartCredsEmail");
+    const passLabel = document.getElementById("smartCredsPasswordLabel");
+    const passHint = document.getElementById("smartCredsPasswordHint");
+    const clientPassWrap = document.getElementById("smartCredsClientPassToggleWrap");
+    const ownPassChk = document.getElementById("smartCredsClientOwnPass");
+
+    if (mode === "base") {
+        fields.style.display = "none";
+        emailInput.required = false;
+    } else {
+        fields.style.display = "block";
+        emailInput.required = true;
+        if (mode === "client_email") {
+            if (clientPassWrap) clientPassWrap.style.display = "block";
+            passLabel.textContent = "Contraseña que le pusiste vos (si no la configuró el cliente)";
+            passHint.textContent = "Si la dejás vacía o tildás la casilla de arriba, figurará como 'A cargo del cliente'. Al dar de baja al cliente, su correo se limpia solo.";
+        } else {
+            if (clientPassWrap) clientPassWrap.style.display = "none";
+            if (ownPassChk) ownPassChk.checked = false;
+            passLabel.textContent = "Contraseña de tu correo alternativo";
+            passHint.textContent = "Se conserva en este perfil para futuras asignaciones y se copia directo al cliente.";
+        }
+        onSmartCredsClientOwnPassChange();
+    }
+}
+
+document.getElementById("smartProfileCredsForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    const accountId = parseInt(document.getElementById("smartCredsAccountId").value, 10);
+    const profileNumber = parseInt(document.getElementById("smartCredsProfileSelect").value, 10);
+    const mode = document.getElementById("smartCredsMode").value;
+    const email = document.getElementById("smartCredsEmail").value.trim();
+    const ownPassChk = document.getElementById("smartCredsClientOwnPass");
+    const rawPassword = document.getElementById("smartCredsPassword").value;
+
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const profile = (account.profiles || []).find((p) => p.number === profileNumber);
+    if (!profile) return;
+    if (!profile.isExtra) {
+        alert("⚠️ El Comodín Base siempre usa el correo y contraseña de la cuenta base. Solo los Miembros Extra pueden editar correo/clave.");
+        return;
+    }
+
+    if (mode === "base") {
+        delete profile.customEmail;
+        delete profile.customPassword;
+        delete profile.customCredOwner;
+        delete profile.clientManagesPassword;
+    } else {
+        if (!email) {
+            alert("⚠️ Ingresá el correo electrónico para este perfil Smart.");
+            return;
+        }
+        const isClientManaged = mode === "client_email" && ((ownPassChk && ownPassChk.checked) || !rawPassword.trim());
+        profile.customEmail = email;
+        profile.customPassword = isClientManaged ? "" : rawPassword;
+        profile.customCredOwner = mode;
+        profile.clientManagesPassword = isClientManaged;
+    }
+
+    if (profile.occupied) {
+        syncClientAssignmentWithProfile(account, profile);
+    }
+
+    saveData().then(() => {
+        closeModal("smartProfileCredsModal");
+        updateAllViews();
+        if (editingClientPin) {
+            const editingClient = appData.clients.find((c) => c.pin === editingClientPin);
+            if (editingClient && document.getElementById("editClientModal").classList.contains("active")) {
+                renderEditCurrentAssignments(editingClient);
+            }
+        }
+        if (document.getElementById("wildcardManagerModal").classList.contains("active")) {
+            const mgrId = parseInt(document.getElementById("wildcardMgrAccountId").value, 10);
+            const mgrAcc = appData.accounts.find((a) => a.id === mgrId);
+            if (mgrAcc) renderWildcardManagerContent(mgrAcc);
+        }
+        const searchInput = document.getElementById("clientSearch");
+        if (searchInput && searchInput.value.trim().length >= 2) {
+            searchClients();
+        }
+        showNotification(
+            mode === "base"
+                ? "✅ Perfil restaurado al correo de la cuenta base"
+                : `✅ Credenciales guardadas (${email}) sin desvincular de ${getAccountBaseEmailDisplay(account)}`,
+            "success"
+        );
+    });
+});
+
+function copySmartProfileCredentials(accountId, profileNumber) {
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const profile = (account.profiles || []).find((p) => p.number === profileNumber);
+    if (!profile) return;
+
+    const creds = getEffectiveProfileCredentials(account, profile);
+    const tempAss = {
+        platform: account.platform,
+        deviceType: account.deviceType,
+        accountEmail: creds.email,
+        password: creds.password,
+        usesDifferentEmail: creds.usesDifferentEmail,
+        credentialOwner: creds.ownerType,
+        clientManagesPassword: creds.clientManagesPassword,
+    };
+    copyToClipboard(formatAssignmentCredentials(tempAss), `✅ Copiadas credenciales de ${account.platform} (${creds.email})`);
+}
+
+function copySmartAccountCredentials(accountId) {
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const tempAss = {
+        platform: account.platform,
+        deviceType: account.deviceType,
+        accountEmail: account.email,
+        password: account.password,
+        usesDifferentEmail: (account.email || "").trim().toLowerCase() !== getAccountBaseEmail(account),
+        credentialOwner: "other_gmail",
+        clientManagesPassword: false,
+    };
+    copyToClipboard(formatAssignmentCredentials(tempAss), `✅ Copiadas credenciales Smart (${account.email})`);
+}
+
+function copyFromSmartCredsModal() {
+    const accountId = parseInt(document.getElementById("smartCredsAccountId").value, 10);
+    const mode = document.getElementById("smartCredsMode").value;
+    const ownPassChk = document.getElementById("smartCredsClientOwnPass");
+    const account = appData.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+
+    const email = mode === "base" ? account.email : document.getElementById("smartCredsEmail").value.trim();
+    const rawPass = mode === "base" ? account.password : document.getElementById("smartCredsPassword").value;
+    const isClientManaged = mode === "client_email" && ((ownPassChk && ownPassChk.checked) || !rawPass.trim());
+    if (!email) {
+        alert("⚠️ Ingresá un correo primero para copiar.");
+        return;
+    }
+
+    const tempAss = {
+        platform: account.platform,
+        deviceType: account.deviceType,
+        accountEmail: email,
+        password: isClientManaged ? "" : rawPass,
+        usesDifferentEmail: mode !== "base" && email.toLowerCase() !== getAccountBaseEmail(account),
+        credentialOwner: mode,
+        clientManagesPassword: isClientManaged,
+    };
+    copyToClipboard(formatAssignmentCredentials(tempAss), `✅ Credenciales copiadas (${email})`);
 }
 
 // =========================================================
@@ -2739,7 +4537,10 @@ function updatePlatformSelection() {
         grouped[key].push(acc);
     });
 
-    Object.entries(grouped).forEach(([, accounts]) => {
+    Object.entries(grouped)
+        .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+        .forEach(([, accounts]) => {
+        accounts.sort((a, b) => compareAccountsAlphabetically(a.platform, getAccountBaseEmailDisplay(a), b.platform, getAccountBaseEmailDisplay(b)));
         const platform = accounts[0].platform;
         const deviceType = accounts[0].deviceType;
         const availableCount = accounts.reduce(
@@ -2762,17 +4563,18 @@ function updatePlatformSelection() {
                         ${platformHasSubtypes(platform) ? `<span class="platform-subtype">${deviceType}</span>` : ""}
                     </div>
                 </div>
-                <span class="badge badge-success">${availableCount} disponibles</span>
+                <span class="badge badge-success">${formatAvailableBreakdown(accounts)}</span>
             </div>
             ${accounts.length > 1 ? `
             <div class="form-group" style="margin-bottom: 12px;">
                 <label style="font-size: 12px; color: var(--text-secondary);">🎯 Cuenta específica (opcional)</label>
                 <select class="account-select" data-platform="${platform}" data-device="${deviceType}" onchange="onAccountSelectChange(this)">
                     <option value="">Automático (reparte entre las cuentas con cupo)</option>
-                    ${accounts.map((a) => `<option value="${a.id}">${a.email} — ${a.profiles.filter(isProfileSellable).length} libres</option>`).join("")}
+                    ${accounts.map((a) => `<option value="${a.id}">${getAccountBaseEmailDisplay(a)} — ${formatAvailableBreakdown([a])}</option>`).join("")}
                 </select>
             </div>
             ` : ""}
+            ${buildSmartSlotPrefSelectorHtml(accounts, "slot-pref-select", "onSlotPrefChange(this)")}
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
                 <div style="flex: 1; min-width: 130px;">
                     <label style="font-size: 12px;">Duración</label>
@@ -2794,47 +4596,60 @@ function updatePlatformSelection() {
     });
 }
 
-function onAccountSelectChange(selectEl) {
-    const card = selectEl.closest(".platform-pick-card");
-    const qtyInput = card ? card.querySelector(".quantity-input") : null;
+function updateCardMaxQuantity(card) {
+    if (!card) return;
+    const qtyInput = card.querySelector(".quantity-input, .edit-quantity-input");
     if (!qtyInput) return;
+    const accountSelect = card.querySelector(".account-select");
+    const slotPrefSelect = card.querySelector(".slot-pref-select, .edit-slot-pref-select");
+    const slotPref = slotPrefSelect ? slotPrefSelect.value : "auto";
 
-    let max;
-    if (selectEl.value) {
-        const account = appData.accounts.find((a) => a.id === parseInt(selectEl.value, 10));
-        max = account ? account.profiles.filter(isProfileSellable).length : 0;
+    let accounts;
+    if (accountSelect && accountSelect.value) {
+        const account = appData.accounts.find((a) => a.id === parseInt(accountSelect.value, 10));
+        accounts = account ? [account] : [];
     } else {
-        const platform = selectEl.dataset.platform;
-        const deviceType = selectEl.dataset.device;
-        const accounts = appData.accounts.filter((a) =>
+        const platform = qtyInput.dataset.platform;
+        const deviceType = qtyInput.dataset.device;
+        accounts = appData.accounts.filter((a) =>
             a.platform === platform && (!platformHasSubtypes(platform) || a.deviceType === deviceType)
         );
-        max = accounts.reduce((sum, acc) => sum + acc.profiles.filter(isProfileSellable).length, 0);
     }
 
+    const max = countSellableByPreference(accounts, slotPref);
     qtyInput.max = max;
     if (parseInt(qtyInput.value, 10) > max) qtyInput.value = Math.max(max, 1);
+}
+
+function onAccountSelectChange(selectEl) {
+    updateCardMaxQuantity(selectEl.closest(".platform-pick-card"));
     updatePriceSummary();
+}
+
+function onSlotPrefChange(selectEl) {
+    updateCardMaxQuantity(selectEl.closest(".platform-pick-card, .edit-pick-card"));
+    updatePriceSummary();
+    updateEditPriceSummary();
 }
 
 function addToCart(btn, platform, deviceType, accountIds) {
     const container = btn.closest(".platform-pick-card");
     const accountSelect = container.querySelector(".account-select");
+    const slotPrefSelect = container.querySelector(".slot-pref-select");
+    const slotPreference = slotPrefSelect ? slotPrefSelect.value : "auto";
 
     let accounts = appData.accounts.filter((a) => accountIds.includes(a.id));
     if (accountSelect && accountSelect.value) {
         accounts = accounts.filter((a) => a.id === parseInt(accountSelect.value, 10));
     }
 
-    const available = accounts.reduce(
-        (sum, acc) => sum + acc.profiles.filter(isProfileSellable).length,
-        0,
-    );
+    const available = countSellableByPreference(accounts, slotPreference);
     const durationMonths = parseInt(container.querySelector(".duration-select").value, 10);
     const quantity = parseInt(container.querySelector(".quantity-input").value, 10);
 
     if (quantity > available) {
-        alert(`⚠️ Solo hay ${available} perfiles disponibles${accountSelect && accountSelect.value ? " en esa cuenta" : ""}`);
+        const prefLabel = slotPreference === "base" ? " de Comodín base" : slotPreference === "extra" ? " de Miembro Extra" : "";
+        alert(`⚠️ Solo hay ${available} cupo(s)${prefLabel} disponibles${accountSelect && accountSelect.value ? " en esa cuenta" : ""}`);
         return;
     }
 
@@ -2851,6 +4666,7 @@ function addToCart(btn, platform, deviceType, accountIds) {
         quantity,
         pricePerProfile: accounts[0].pricePerProfile,
         accountIds: accounts.map((a) => a.id),
+        slotPreference,
         startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
         isRenewal: false,
@@ -2875,6 +4691,12 @@ function buildCartSummaryHtml(cart, totalLabel, client, isNewClient, selectedPro
 
     let html = "";
     result.items.forEach((item) => {
+        const itemAccounts = appData.accounts.filter((a) => (item.accountIds || []).includes(a.id));
+        const extraEstimate = estimateExtrasConsumed(itemAccounts, item.quantity || 1, item.slotPreference);
+        const extraWarnHtml = extraEstimate.extraCount > 0
+            ? `<div class="extra-cost-warning">➕ Activa ${extraEstimate.extraCount} Miembro${extraEstimate.extraCount > 1 ? "s" : ""} Extra${extraEstimate.extraCostTotal > 0 ? ` (+$${extraEstimate.extraCostTotal.toFixed(0)}/mes costo)` : ""}</div>`
+            : "";
+
         html += `
             <div class="summary-row">
                 <div>
@@ -2887,6 +4709,7 @@ function buildCartSummaryHtml(cart, totalLabel, client, isNewClient, selectedPro
                         📅 ${formatDate(item.startDate)} → ${formatDate(item.endDate)} (${item.durationDays} días)
                     </small>
                     ${item.discount > 0 ? `<span class="discount-badge">${item.discountType} • -$${item.discount.toFixed(2)}</span>` : ""}
+                    ${extraWarnHtml}
                 </div>
                 <div style="font-weight: 700; font-family: var(--font-mono); color: ${item.discount > 0 ? "var(--success)" : "var(--text-primary)"};">
                     $${item.total.toFixed(2)}
@@ -2962,31 +4785,22 @@ document.getElementById("clientForm").addEventListener("submit", function (e) {
     for (const item of pricing.items) {
         const accounts = appData.accounts.filter((a) => item.accountIds.includes(a.id));
         const endDate = new Date(item.endDate);
-        let assignedCount = 0;
+        const chosenSlots = pickSellableSlotsAcrossAccounts(accounts, item.quantity, item.slotPreference);
 
-        for (const acc of accounts) {
-            if (assignedCount >= item.quantity) break;
-            for (let i = acc.profiles.length - 1; i >= 0; i--) {
-                if (isProfileSellable(acc.profiles[i]) && assignedCount < item.quantity) {
-                    acc.profiles[i].occupied = true;
-                    acc.profiles[i].clientId = pin;
-                    acc.profiles[i].expiryDate = endDate.toISOString();
+        chosenSlots.forEach(({ account: acc, profile }) => {
+            profile.occupied = true;
+            profile.clientId = pin;
+            profile.expiryDate = endDate.toISOString();
 
-                    assignments.push({
-                        platform: item.platform,
-                        deviceType: item.deviceType,
-                        accountEmail: acc.email,
-                        password: acc.password,
-                        profileNumber: acc.profiles[i].number,
-                        durationMonths: item.durationMonths,
-                        durationDays: item.durationDays,
-                        expiryDate: endDate.toISOString(),
-                        startDate: startDate.toISOString(),
-                    });
-                    assignedCount++;
-                }
-            }
-        }
+            assignments.push(buildAssignmentForProfile(acc, profile, {
+                platform: item.platform,
+                deviceType: item.deviceType,
+                durationMonths: item.durationMonths,
+                durationDays: item.durationDays,
+                startDate: startDate.toISOString(),
+                expiryDate: endDate.toISOString(),
+            }));
+        });
     }
 
     const totalPaid = pricing.grandTotal;
@@ -3044,7 +4858,10 @@ function showRegistrationResult(pin, assignments, total, fullName, totalDiscount
         </div>
     `;
 
+    const regClient = appData.clients.find((c) => c.pin === pin);
     assignments.forEach((ass, idx) => {
+        const isClientPass = isAssignmentClientManagedPassword(ass);
+        const canEditCreds = isAssignmentEditableSmartOrExtra(regClient, ass);
         const div = document.createElement("div");
         div.className = "client-result";
         div.innerHTML = `
@@ -3054,11 +4871,20 @@ function showRegistrationResult(pin, assignments, total, fullName, totalDiscount
                     ${platformHasSubtypes(ass.platform) ? `<span class="platform-subtype" style="margin-left: 6px;">${ass.deviceType}</span>` : ""}
                     <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Perfil #${ass.profileNumber} • ${ass.durationMonths} mes${ass.durationMonths > 1 ? "es" : ""}</div>
                 </div>
-                <button type="button" class="btn-copy-sm" onclick="copyAssignmentCredentials('${pin}', ${idx})">📋 Copiar</button>
+                <div style="display: flex; gap: 6px;">
+                    ${canEditCreds ? `<button type="button" class="btn-copy-sm" onclick="openSmartCredsForClientPin('${pin}', ${idx})" title="Configurar otro correo o correo del cliente">🔑 Correo</button>` : ""}
+                    <button type="button" class="btn-copy-sm" onclick="copyAssignmentCredentials('${pin}', ${idx})">📋 Copiar</button>
+                </div>
             </div>
             <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); font-size: 13px;">
+                ${ass.usesDifferentEmail ? `
+                    <div class="alt-email-callout${ass.credentialOwner === "client_email" ? " callout-client" : ""}">
+                        ${ass.credentialOwner === "client_email" ? "👤 <strong>Correo del cliente</strong>" : "⚠️ <strong>Usa otro correo</strong>"}
+                        ${ass.baseAccountEmail ? ` • Cuenta base: ${ass.baseAccountEmail}` : ""}
+                    </div>
+                ` : ""}
                 <div style="margin-bottom: 4px; font-family: var(--font-mono);">📧 ${ass.accountEmail}</div>
-                <div style="margin-bottom: 4px; font-family: var(--font-mono);">🔑 ${ass.password}</div>
+                <div style="margin-bottom: 4px; font-family: var(--font-mono);">🔑 ${isClientPass ? "A cargo del cliente" : (ass.password || "—")}</div>
                 <div style="color: var(--warning); margin-top: 8px; font-weight: 600;">
                     ⏰ Vence: <span class="date-display">${formatDate(ass.expiryDate)}</span> (${ass.durationDays} días)
                 </div>
@@ -3092,24 +4918,40 @@ function buildCredentialCardsHtml(client) {
                         <span style="font-size: 20px;">${platformIconInline(ass.platform, 20)}</span>
                         <strong style="font-size: 14.5px; color: ${isExpired ? "#fda4af" : "var(--text-primary)"};">${ass.platform}</strong>
                         ${platformHasSubtypes(ass.platform) ? `<span class="platform-subtype">${ass.deviceType}</span>` : ""}
+                        ${isSmartSubtype(ass.platform, ass.deviceType) ? (isAssignmentExtraProfile(client, ass)
+                            ? `<span class="badge badge-extra" style="font-size: 10px; padding: 2px 7px;">➕ Extra</span>`
+                            : `<span class="badge badge-wildcard-base" style="font-size: 10px; padding: 2px 7px;">🔀 Comodín</span>`) : ""}
                     </div>
                     <span class="badge ${assDaysLeft <= 3 ? "badge-danger" : assDaysLeft <= 10 ? "badge-warning" : "badge-success"}">
                         ${formatDaysBadge(assDaysLeft)}
                     </span>
                 </div>
                 <div class="cred-card-body">
+                    ${ass.usesDifferentEmail ? `
+                        <div class="alt-email-callout${ass.credentialOwner === "client_email" ? " callout-client" : ""}">
+                            ${ass.credentialOwner === "client_email" ? "👤 <strong>Correo propio del cliente</strong>" : "⚠️ <strong>Usa otro correo</strong>"}
+                            ${ass.baseAccountEmail ? `<br><span style="opacity: 0.85;">Cuenta base: ${ass.baseAccountEmail}</span>` : ""}
+                        </div>
+                    ` : ""}
                     <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 12px; color: var(--text-muted);">
                         <span>👤 Perfil #${ass.profileNumber}</span>
                         <span>${ass.durationMonths || 1} mes${(ass.durationMonths || 1) > 1 ? "es" : ""}</span>
                     </div>
                     <div class="cred-line"><span>📧</span><span style="color: #93c5fd;">${ass.accountEmail}</span></div>
-                    <div class="cred-line" style="margin-bottom: 0;"><span>🔑</span><span style="color: #fcd34d;">${ass.password}</span></div>
+                    <div class="cred-line" style="margin-bottom: 0;"><span>🔑</span><span style="color: #fcd34d;">${isAssignmentClientManagedPassword(ass) ? "A cargo del cliente" : (ass.password || "—")}</span></div>
                 </div>
                 <div class="cred-card-footer">
                     <span style="color: var(--text-secondary);">⏰ <span class="date-display" style="color: #fcd34d;">${formatDate(ass.expiryDate)}</span></span>
-                    <button type="button" class="btn-copy-sm" onclick="event.stopPropagation(); copyAssignmentCredentials('${client.pin}', ${origIdx})">
-                        📋 Copiar
-                    </button>
+                    <div style="display: flex; gap: 6px; align-items: center;">
+                        ${isAssignmentEditableSmartOrExtra(client, ass) ? `
+                        <button type="button" class="btn-copy-sm" onclick="event.stopPropagation(); openSmartCredsForClientPin('${client.pin}', ${origIdx})" title="Editar correo y contraseña de este perfil Smart/Extra">
+                            🔑
+                        </button>
+                        ` : ""}
+                        <button type="button" class="btn-copy-sm" onclick="event.stopPropagation(); copyAssignmentCredentials('${client.pin}', ${origIdx})">
+                            📋 Copiar
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
@@ -3118,7 +4960,17 @@ function buildCredentialCardsHtml(client) {
 
 function formatAssignmentCredentials(ass) {
     const platformLabel = platformHasSubtypes(ass.platform) ? `${ass.platform} (${ass.deviceType})` : ass.platform;
-    return `${platformLabel}\nCorreo: ${ass.accountEmail}\nContraseña: ${ass.password}`;
+    const isClientPass = isAssignmentClientManagedPassword(ass);
+    if (ass.usesDifferentEmail) {
+        const note = ass.credentialOwner === "client_email"
+            ? "⚠️ Aclaración: se usa el correo del cliente"
+            : "⚠️ Aclaración: este perfil Smart usa un correo distinto al principal";
+        const passLine = isClientPass
+            ? "\nContraseña: A cargo del cliente"
+            : `\nContraseña: ${ass.password}`;
+        return `${platformLabel}\n${note}\nCorreo: ${ass.accountEmail}${passLine}`;
+    }
+    return `${platformLabel}\nCorreo: ${ass.accountEmail}\nContraseña: ${isClientPass ? "A cargo del cliente" : ass.password}`;
 }
 
 function copyToClipboard(text, successMessage) {
@@ -3516,7 +5368,11 @@ function searchClients() {
                 (c.firstName && c.firstName.toLowerCase().includes(query)) ||
                 (c.lastName && c.lastName.toLowerCase().includes(query)) ||
                 c.pin.includes(query) ||
-                (c.assignments || []).some((a) => a.platform.toLowerCase().includes(query))),
+                (c.assignments || []).some((a) =>
+                    a.platform.toLowerCase().includes(query) ||
+                    (a.accountEmail && a.accountEmail.toLowerCase().includes(query)) ||
+                    (a.baseAccountEmail && a.baseAccountEmail.toLowerCase().includes(query))
+                )),
     );
 
     matches.sort((a, b) => compareClients(a, b));
@@ -3602,9 +5458,7 @@ function deleteClientByPin(pin) {
     appData.accounts.forEach((acc) => {
         acc.profiles.forEach((p) => {
             if (p.clientId === pin) {
-                p.occupied = false;
-                p.clientId = null;
-                p.expiryDate = null;
+                releaseProfileSlot(p);
             }
         });
     });
@@ -3756,6 +5610,9 @@ function renderEditCurrentAssignments(client) {
         const daysLeft = getDaysRemaining(ass.expiryDate);
         const isExpired = daysLeft <= 0;
 
+        const isSmartAss = isSmartSubtype(ass.platform, ass.deviceType);
+        const isExtraAss = isAssignmentExtraProfile(client, ass);
+        const actionCols = isSmartAss ? (isExtraAss ? 6 : 5) : 4;
         const div = document.createElement("div");
         div.className = "client-result";
         div.style.cssText = `border-color: ${isExpired ? "rgba(244, 63, 94, 0.55)" : "rgba(59, 130, 246, 0.35)"}; margin-bottom: 10px;`;
@@ -3766,9 +5623,18 @@ function renderEditCurrentAssignments(client) {
                         ${platformIconInline(ass.platform, 18)} ${ass.platform}
                     </strong>
                     ${platformHasSubtypes(ass.platform) ? `<span class="platform-subtype" style="margin-left: 6px;">${ass.deviceType}</span>` : ""}
+                    ${isSmartAss ? (isExtraAss
+                        ? `<span class="badge badge-extra" style="margin-left: 6px; font-size: 10px; padding: 2px 7px;">➕ Miembro Extra</span>`
+                        : `<span class="badge badge-wildcard-base" style="margin-left: 6px; font-size: 10px; padding: 2px 7px;">🔀 Comodín base</span>`) : ""}
                     <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">
                         Perfil #${ass.profileNumber} • ${ass.durationMonths || 1} mes${(ass.durationMonths || 1) > 1 ? "es" : ""} • Vence: <span class="date-display">${formatDate(ass.expiryDate)}</span>
                     </div>
+                    ${ass.usesDifferentEmail ? `
+                        <div style="margin-top: 5px; font-size: 11.5px; color: ${ass.credentialOwner === "client_email" ? "#fcd34d" : "#7dd3fc"};">
+                            ${ass.credentialOwner === "client_email" ? "👤 Correo cliente" : "⚠️ Otro correo"}: <span style="font-family: var(--font-mono);">${ass.accountEmail}</span>
+                            ${ass.baseAccountEmail ? `<span style="color: var(--text-muted);"> (base: ${ass.baseAccountEmail})</span>` : ""}
+                        </div>
+                    ` : ""}
                 </div>
                 <div style="text-align: right; flex-shrink: 0;">
                     <span class="badge ${daysLeft <= 3 ? "badge-danger" : daysLeft <= 10 ? "badge-warning" : "badge-success"}">
@@ -3776,17 +5642,27 @@ function renderEditCurrentAssignments(client) {
                     </span>
                 </div>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);">
-                <button type="button" onclick="renewEditAssignment(${idx})" class="btn btn-warning" style="padding: 7px 8px; font-size: 11.5px;">
+            <div style="display: grid; grid-template-columns: repeat(${actionCols <= 4 ? 4 : 3}, 1fr); gap: 7px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);">
+                <button type="button" onclick="renewEditAssignment(${idx})" class="btn btn-warning" style="padding: 7px 6px; font-size: 11.5px;">
                     🔄 Renovar
                 </button>
-                <button type="button" onclick="openChangeExpiryDate(${idx})" class="btn btn-primary" style="padding: 7px 8px; font-size: 11.5px;">
+                <button type="button" onclick="openChangeExpiryDate(${idx})" class="btn btn-primary" style="padding: 7px 6px; font-size: 11.5px;">
                     📅 Fecha
                 </button>
-                <button type="button" onclick="moveClientAccount(${idx})" class="btn btn-secondary" style="padding: 7px 8px; font-size: 11.5px;">
+                ${isSmartAss ? `
+                <button type="button" onclick="openWildcardManagerForClientPin('${client.pin}', ${idx})" class="btn btn-ghost" style="padding: 7px 6px; font-size: 11.5px; border-color: rgba(192, 132, 252, 0.45); color: #d8b4fe;" title="Elegir o intercambiar entre Comodín base y Miembro Extra">
+                    🎯 ${isExtraAss ? "A Comodín" : "Comodín"}
+                </button>
+                ` : ""}
+                ${isExtraAss ? `
+                <button type="button" onclick="openSmartCredsForAssignment(${idx})" class="btn btn-ghost" style="padding: 7px 6px; font-size: 11.5px; border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc;" title="Editar correo y contraseña de este Miembro Extra">
+                    📧 Correo
+                </button>
+                ` : ""}
+                <button type="button" onclick="moveClientAccount(${idx})" class="btn btn-secondary" style="padding: 7px 6px; font-size: 11.5px;">
                     🔀 Mover
                 </button>
-                <button type="button" onclick="removeEditAssignment(${idx})" class="btn btn-danger" style="padding: 7px 8px; font-size: 11.5px;">
+                <button type="button" onclick="removeEditAssignment(${idx})" class="btn btn-danger" style="padding: 7px 6px; font-size: 11.5px;">
                     ❌ Quitar
                 </button>
             </div>
@@ -3852,13 +5728,20 @@ function moveClientAccount(assignmentIndex) {
     if (!client) return;
 
     const ass = client.assignments[assignmentIndex];
+    const isHybrid = platformHasSubtypes(ass.platform);
 
-    const candidates = appData.accounts.filter((a) => {
-        if (a.email === ass.accountEmail && a.platform === ass.platform) return false;
+    const sameTypeCandidates = appData.accounts.filter((a) => {
         if (a.platform !== ass.platform) return false;
-        if (platformHasSubtypes(ass.platform) && a.deviceType !== ass.deviceType) return false;
+        if (isHybrid && a.deviceType !== ass.deviceType) return false;
+        if (a.email === ass.accountEmail && (!isHybrid || a.deviceType === ass.deviceType)) return false;
         return a.profiles.some(isProfileSellable);
     });
+
+    const otherTypeCandidates = isHybrid
+        ? appData.accounts.filter((a) => a.platform === ass.platform && a.deviceType !== ass.deviceType && a.profiles.some(isProfileSellable))
+        : [];
+
+    const candidates = [...sameTypeCandidates, ...otherTypeCandidates];
 
     if (candidates.length === 0) {
         alert("⚠️ No hay otras cuentas de " + ass.platform + " con cupos disponibles.");
@@ -3867,8 +5750,11 @@ function moveClientAccount(assignmentIndex) {
 
     let msg = "Selecciona la cuenta destino para mover a " + client.name + ":\n\n";
     candidates.forEach((acc, i) => {
-        const free = acc.profiles.filter(isProfileSellable).length;
-        msg += `${i + 1}. ${acc.email} (${free} cupos libres)\n`;
+        const typeNote = isHybrid
+            ? (acc.deviceType !== ass.deviceType ? ` [${acc.deviceType} — cambiar categoría]` : ` [${acc.deviceType}]`)
+            : "";
+        const baseDisplay = getAccountBaseEmailDisplay(acc);
+        msg += `${i + 1}. ${baseDisplay}${typeNote} (${formatAvailableBreakdown([acc])})\n`;
     });
     msg += "\nIngresá el número:";
 
@@ -3881,7 +5767,7 @@ function moveClientAccount(assignmentIndex) {
     }
 
     const targetAccount = candidates[choiceIdx];
-    const freeProfile = targetAccount.profiles.find(isProfileSellable);
+    const freeProfile = getSellableProfilesOrdered(targetAccount)[0];
     if (!freeProfile) {
         alert("⚠️ No se encontró un perfil libre en esa cuenta.");
         return;
@@ -3889,34 +5775,47 @@ function moveClientAccount(assignmentIndex) {
 
     const sourceFound = findAssignedProfile(client, ass);
     if (sourceFound) {
-        sourceFound.profile.occupied = false;
-        sourceFound.profile.clientId = null;
-        sourceFound.profile.expiryDate = null;
+        releaseProfileSlot(sourceFound.profile);
     }
 
     freeProfile.occupied = true;
     freeProfile.clientId = client.pin;
     freeProfile.expiryDate = ass.expiryDate;
 
-    ass.accountEmail = targetAccount.email;
-    ass.password = targetAccount.password;
+    const targetCreds = getEffectiveProfileCredentials(targetAccount, freeProfile);
+    ass.accountId = targetAccount.id;
+    ass.baseAccountEmail = targetCreds.baseEmail;
+    ass.accountEmail = targetCreds.email;
+    ass.password = targetCreds.password;
+    ass.usesDifferentEmail = targetCreds.usesDifferentEmail;
+    ass.credentialOwner = targetCreds.ownerType;
+    ass.clientManagesPassword = targetCreds.clientManagesPassword;
+    ass.isExtraProfile = !!freeProfile.isExtra;
     ass.profileNumber = freeProfile.number;
+    if (isHybrid) ass.deviceType = targetAccount.deviceType;
 
     saveData().then(() => {
         renderEditCurrentAssignments(client);
         updateAllViews();
-        showNotification(`✅ ${ass.platform} movido a ${targetAccount.email} (Perfil #${freeProfile.number})`, "success");
+        const typeTag = isHybrid ? ` (${targetAccount.deviceType})` : "";
+        showNotification(`✅ ${ass.platform}${typeTag} movido a ${targetAccount.email} (Perfil #${freeProfile.number})`, "success");
     });
 }
 
 function findAssignedProfile(client, assignment) {
+    if (assignment.accountId) {
+        const directAcc = appData.accounts.find((a) => a.id === assignment.accountId);
+        const directProf = directAcc
+            ? directAcc.profiles.find((p) => p.number === assignment.profileNumber && p.clientId === client.pin)
+            : null;
+        if (directAcc && directProf) return { account: directAcc, profile: directProf };
+    }
+
+    const assBaseLower = (assignment.baseAccountEmail || assignment.accountEmail || "").trim().toLowerCase();
     const matchesAccountByEmail = (a) => {
-        if (platformHasSubtypes(assignment.platform)) {
-            return a.email === assignment.accountEmail &&
-                a.platform === assignment.platform &&
-                a.deviceType === assignment.deviceType;
-        }
-        return a.email === assignment.accountEmail && a.platform === assignment.platform;
+        if (a.platform !== assignment.platform) return false;
+        if (platformHasSubtypes(assignment.platform) && a.deviceType !== assignment.deviceType) return false;
+        return a.email === assignment.accountEmail || getAccountBaseEmail(a) === assBaseLower;
     };
 
     let account = appData.accounts.find(matchesAccountByEmail);
@@ -3939,7 +5838,9 @@ function findAssignedProfile(client, assignment) {
         (p) => p.number === assignment.profileNumber && p.clientId === client.pin
     );
 
-    if (foundAccount.email !== assignment.accountEmail) {
+    assignment.accountId = foundAccount.id;
+    assignment.baseAccountEmail = getAccountBaseEmailDisplay(foundAccount);
+    if (!assignment.usesDifferentEmail && foundAccount.email !== assignment.accountEmail) {
         assignment.accountEmail = foundAccount.email;
     }
 
@@ -3967,9 +5868,7 @@ function removeEditAssignment(assignmentIndex) {
 
     const found = findAssignedProfile(client, assignment);
     if (found) {
-        found.profile.occupied = false;
-        found.profile.clientId = null;
-        found.profile.expiryDate = null;
+        releaseProfileSlot(found.profile);
     } else {
         console.warn("Cuenta/perfil no encontrado para liberar:", assignment);
         alert("⚠️ No se encontró el perfil asociado en ninguna cuenta. Revisá '🔧 Verificar cuentas' en la sección Cuentas para liberarlo manualmente.");
@@ -4051,7 +5950,10 @@ function updateEditPlatformSelection() {
         grouped[key].push(acc);
     });
 
-    Object.entries(grouped).forEach(([, accounts]) => {
+    Object.entries(grouped)
+        .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+        .forEach(([, accounts]) => {
+        accounts.sort((a, b) => compareAccountsAlphabetically(a.platform, getAccountBaseEmailDisplay(a), b.platform, getAccountBaseEmailDisplay(b)));
         const platform = accounts[0].platform;
         const deviceType = accounts[0].deviceType;
         const availableCount = accounts.reduce(
@@ -4078,8 +5980,9 @@ function updateEditPlatformSelection() {
                         ${platformHasSubtypes(platform) ? `<span class="platform-subtype">${deviceType}</span>` : ""}
                     </div>
                 </div>
-                <span class="badge badge-success">${availableCount} disponibles</span>
+                <span class="badge badge-success">${formatAvailableBreakdown(accounts)}</span>
             </div>
+            ${buildSmartSlotPrefSelectorHtml(accounts, "edit-slot-pref-select", "onSlotPrefChange(this)")}
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
                 <div style="flex: 1; min-width: 130px;">
                     <label style="font-size: 12px;">Duración</label>
@@ -4101,17 +6004,17 @@ function updateEditPlatformSelection() {
 }
 
 function addToEditCart(btn, platform, deviceType, accountIds) {
-    const accounts = appData.accounts.filter((a) => accountIds.includes(a.id));
-    const available = accounts.reduce(
-        (sum, acc) => sum + acc.profiles.filter(isProfileSellable).length,
-        0,
-    );
     const container = btn.closest(".edit-pick-card");
+    const slotPrefSelect = container.querySelector(".edit-slot-pref-select");
+    const slotPreference = slotPrefSelect ? slotPrefSelect.value : "auto";
+    const accounts = appData.accounts.filter((a) => accountIds.includes(a.id));
+    const available = countSellableByPreference(accounts, slotPreference);
     const durationMonths = parseInt(container.querySelector(".edit-duration-select").value, 10);
     const quantity = parseInt(container.querySelector(".edit-quantity-input").value, 10);
 
     if (quantity > available) {
-        alert(`⚠️ Solo hay ${available} perfiles disponibles`);
+        const prefLabel = slotPreference === "base" ? " de Comodín base" : slotPreference === "extra" ? " de Miembro Extra" : "";
+        alert(`⚠️ Solo hay ${available} cupo(s)${prefLabel} disponibles`);
         return;
     }
 
@@ -4128,6 +6031,7 @@ function addToEditCart(btn, platform, deviceType, accountIds) {
         quantity,
         pricePerProfile: accounts[0].pricePerProfile,
         accountIds,
+        slotPreference,
         startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
         isRenewal: false,
@@ -4217,31 +6121,22 @@ document.getElementById("editClientForm").addEventListener("submit", function (e
         for (const item of pricing.items) {
             const accounts = appData.accounts.filter((a) => item.accountIds.includes(a.id));
             const endDate = new Date(item.endDate);
-            let assignedCount = 0;
+            const chosenSlots = pickSellableSlotsAcrossAccounts(accounts, item.quantity, item.slotPreference);
 
-            for (const acc of accounts) {
-                if (assignedCount >= item.quantity) break;
-                for (let i = acc.profiles.length - 1; i >= 0; i--) {
-                    if (isProfileSellable(acc.profiles[i]) && assignedCount < item.quantity) {
-                        acc.profiles[i].occupied = true;
-                        acc.profiles[i].clientId = client.pin;
-                        acc.profiles[i].expiryDate = endDate.toISOString();
+            chosenSlots.forEach(({ account: acc, profile }) => {
+                profile.occupied = true;
+                profile.clientId = client.pin;
+                profile.expiryDate = endDate.toISOString();
 
-                        newAssignments.push({
-                            platform: item.platform,
-                            deviceType: item.deviceType,
-                            accountEmail: acc.email,
-                            password: acc.password,
-                            profileNumber: acc.profiles[i].number,
-                            durationMonths: item.durationMonths,
-                            durationDays: item.durationDays,
-                            expiryDate: endDate.toISOString(),
-                            startDate: startDate.toISOString(),
-                        });
-                        assignedCount++;
-                    }
-                }
-            }
+                newAssignments.push(buildAssignmentForProfile(acc, profile, {
+                    platform: item.platform,
+                    deviceType: item.deviceType,
+                    durationMonths: item.durationMonths,
+                    durationDays: item.durationDays,
+                    startDate: startDate.toISOString(),
+                    expiryDate: endDate.toISOString(),
+                }));
+            });
         }
 
         totalAdditional = pricing.grandTotal;
@@ -4303,6 +6198,8 @@ function showEditRegistrationResult(pin, assignments, total, fullName) {
     const client = appData.clients.find((c) => c.pin === pin);
     assignments.forEach((ass) => {
         const origIdx = client ? client.assignments.indexOf(ass) : -1;
+        const isClientPass = isAssignmentClientManagedPassword(ass);
+        const canEditCreds = origIdx >= 0 && isAssignmentEditableSmartOrExtra(client, ass);
         const div = document.createElement("div");
         div.className = "client-result";
         div.innerHTML = `
@@ -4312,11 +6209,20 @@ function showEditRegistrationResult(pin, assignments, total, fullName) {
                     ${platformHasSubtypes(ass.platform) ? `<span class="platform-subtype" style="margin-left: 6px;">${ass.deviceType}</span>` : ""}
                     <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Perfil #${ass.profileNumber} • ${ass.durationMonths} mes${ass.durationMonths > 1 ? "es" : ""}</div>
                 </div>
-                ${origIdx >= 0 ? `<button type="button" class="btn-copy-sm" onclick="copyAssignmentCredentials('${pin}', ${origIdx})">📋 Copiar</button>` : ""}
+                <div style="display: flex; gap: 6px;">
+                    ${canEditCreds ? `<button type="button" class="btn-copy-sm" onclick="openSmartCredsForClientPin('${pin}', ${origIdx})" title="Configurar otro correo o correo del cliente">🔑 Correo</button>` : ""}
+                    ${origIdx >= 0 ? `<button type="button" class="btn-copy-sm" onclick="copyAssignmentCredentials('${pin}', ${origIdx})">📋 Copiar</button>` : ""}
+                </div>
             </div>
             <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); font-size: 13px;">
+                ${ass.usesDifferentEmail ? `
+                    <div class="alt-email-callout${ass.credentialOwner === "client_email" ? " callout-client" : ""}">
+                        ${ass.credentialOwner === "client_email" ? "👤 <strong>Correo del cliente</strong>" : "⚠️ <strong>Usa otro correo</strong>"}
+                        ${ass.baseAccountEmail ? ` • Cuenta base: ${ass.baseAccountEmail}` : ""}
+                    </div>
+                ` : ""}
                 <div style="margin-bottom: 4px; font-family: var(--font-mono);">📧 ${ass.accountEmail}</div>
-                <div style="margin-bottom: 4px; font-family: var(--font-mono);">🔑 ${ass.password}</div>
+                <div style="margin-bottom: 4px; font-family: var(--font-mono);">🔑 ${isClientPass ? "A cargo del cliente" : (ass.password || "—")}</div>
                 <div style="color: var(--warning); margin-top: 8px; font-weight: 600;">
                     ⏰ Vence: <span class="date-display">${formatDate(ass.expiryDate)}</span> (${ass.durationDays} días)
                 </div>
@@ -4339,9 +6245,7 @@ function deleteCurrentClient() {
     appData.accounts.forEach((acc) => {
         acc.profiles.forEach((p) => {
             if (p.clientId === editingClientPin) {
-                p.occupied = false;
-                p.clientId = null;
-                p.expiryDate = null;
+                releaseProfileSlot(p);
             }
         });
     });
@@ -4432,7 +6336,10 @@ function renderRenewAddList(client) {
         grouped[key].push(acc);
     });
 
-    Object.entries(grouped).forEach(([, accounts]) => {
+    Object.entries(grouped)
+        .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+        .forEach(([, accounts]) => {
+        accounts.sort((a, b) => compareAccountsAlphabetically(a.platform, getAccountBaseEmailDisplay(a), b.platform, getAccountBaseEmailDisplay(b)));
         const platform = accounts[0].platform;
         const deviceType = accounts[0].deviceType || "";
         const availableCount = accounts.reduce(
@@ -4451,7 +6358,7 @@ function renderRenewAddList(client) {
                     ${platformHasSubtypes(platform) ? `<span class="platform-subtype">${deviceType}</span>` : ""}
                     ${isNewForClient ? `<span class="badge badge-success" style="font-size: 10px; padding: 2px 7px;">🆕 1ra vez</span>` : ""}
                 </div>
-                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">${availableCount} disponibles</div>
+                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">${formatAvailableBreakdown(accounts)}</div>
             </div>
             <input type="number" class="renew-add-qty" data-platform="${platform}" data-device="${deviceType}" data-account-ids="${accountIds}" value="1" min="1" max="${availableCount}" disabled style="width: 58px; text-align: center; margin-right: 8px;" onchange="calculateAndShowRenewalCost()">
             <input type="checkbox" class="renew-add-checkbox" data-platform="${platform}" data-device="${deviceType}" data-account-ids="${accountIds}"
@@ -4529,9 +6436,21 @@ function calculateAndShowRenewalCost() {
     if (!client) return;
 
     const months = selectedRenewalMonths;
-    const { items, renewAssignments } = buildRenewalPricingItems(client, months);
+    const { items, renewAssignments, addChecks } = buildRenewalPricingItems(client, months);
     const pricing = evaluatePricing(items, client, false, renewSelectedPromos);
     renewalCostPreview = pricing.grandTotal;
+
+    let renewExtrasCount = 0;
+    let renewExtrasCost = 0;
+    addChecks.forEach((chk) => {
+        const ids = (chk.dataset.accountIds || "").split(",").filter(Boolean).map(Number);
+        const qtyInput = chk.closest(".renew-item-row").querySelector(".renew-add-qty");
+        const qty = parseInt(qtyInput.value, 10) || 1;
+        const accs = appData.accounts.filter((a) => ids.includes(a.id));
+        const est = estimateExtrasConsumed(accs, qty);
+        renewExtrasCount += est.extraCount;
+        renewExtrasCost += est.extraCostTotal;
+    });
 
     const refAssignments = (renewAssignments && renewAssignments.length > 0) ? renewAssignments : (client.assignments || []);
     const baseDate = (refAssignments && refAssignments.length > 0)
@@ -4585,6 +6504,7 @@ function calculateAndShowRenewalCost() {
             <span class="detail-label">Nueva fecha de vencimiento:</span>
             <span class="detail-value" style="color: var(--accent-success); font-weight: 700;">${formatDate(newEnd)}</span>
         </div>
+        ${renewExtrasCount > 0 ? `<div class="extra-cost-warning" style="margin-top: 10px;">➕ Esta operación activa ${renewExtrasCount} Miembro${renewExtrasCount > 1 ? "s" : ""} Extra${renewExtrasCost > 0 ? ` (+$${renewExtrasCost.toFixed(0)}/mes costo)` : ""}</div>` : ""}
     `;
 }
 
@@ -4671,31 +6591,22 @@ function confirmRenewal() {
 
     const newlyAddedPlatforms = [];
     addItems.forEach((item) => {
-        let remaining = item.qty;
-        for (const account of item.accounts) {
-            if (remaining <= 0) break;
-            const freeProfiles = account.profiles.filter(isProfileSellable);
-            for (const profile of freeProfiles) {
-                if (remaining <= 0) break;
-                profile.occupied = true;
-                profile.clientId = client.pin;
-                profile.expiryDate = newEnd.toISOString();
+        const chosenSlots = pickSellableSlotsAcrossAccounts(item.accounts, item.qty);
+        chosenSlots.forEach(({ account, profile }) => {
+            profile.occupied = true;
+            profile.clientId = client.pin;
+            profile.expiryDate = newEnd.toISOString();
 
-                client.assignments.push({
-                    platform: item.platform,
-                    deviceType: item.deviceType,
-                    accountEmail: account.email,
-                    password: account.password,
-                    profileNumber: profile.number,
-                    durationMonths: months,
-                    durationDays,
-                    startDate: baseDate.toISOString(),
-                    expiryDate: newEnd.toISOString(),
-                });
-                newlyAddedPlatforms.push(item.platform);
-                remaining--;
-            }
-        }
+            client.assignments.push(buildAssignmentForProfile(account, profile, {
+                platform: item.platform,
+                deviceType: item.deviceType,
+                durationMonths: months,
+                durationDays,
+                startDate: baseDate.toISOString(),
+                expiryDate: newEnd.toISOString(),
+            }));
+            newlyAddedPlatforms.push(item.platform);
+        });
     });
 
     recordClientPlatformHistory(
@@ -4841,16 +6752,42 @@ function updateDashboard() {
     appData.accounts.forEach((acc) => {
         const key = platformHasSubtypes(acc.platform) ? `${acc.platform} - ${acc.deviceType}` : acc.platform;
         if (!summary[key]) {
-            summary[key] = { total: 0, available: 0, occupied: 0, blocked: 0, config: getPlatformConfig(acc.platform), platform: acc.platform };
+            summary[key] = {
+                total: 0,
+                available: 0,
+                availableBase: 0,
+                availableExtra: 0,
+                totalExtras: 0,
+                occupiedExtras: 0,
+                occupied: 0,
+                blocked: 0,
+                config: getPlatformConfig(acc.platform),
+                platform: acc.platform,
+            };
         }
-        summary[key].total += acc.maxProfiles;
-        summary[key].available += acc.profiles.filter(isProfileSellable).length;
-        summary[key].occupied += acc.profiles.filter((p) => p.occupied).length;
-        summary[key].blocked += acc.profiles.filter((p) => !p.occupied && p.blocked).length;
+        summary[key].total += acc.profiles.length;
+        summary[key].occupiedExtras += getAccountOccupiedExtras(acc);
+        acc.profiles.forEach((p) => {
+            if (p.isExtra) {
+                summary[key].totalExtras++;
+            }
+            if (p.occupied) summary[key].occupied++;
+            else if (p.blocked) summary[key].blocked++;
+            else {
+                summary[key].available++;
+                if (p.isExtra) summary[key].availableExtra++;
+                else summary[key].availableBase++;
+            }
+        });
     });
 
-    Object.entries(summary).forEach(([key, data]) => {
+    Object.entries(summary)
+        .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+        .forEach(([key, data]) => {
         const pct = data.total > 0 ? Math.round((data.occupied / data.total) * 100) : 0;
+        const extraSub = data.totalExtras > 0
+            ? ` (${data.availableBase} base • ${data.availableExtra} ➕ extra)`
+            : "";
         const card = document.createElement("div");
         card.className = "platform-card";
         card.innerHTML = `
@@ -4862,13 +6799,13 @@ function updateDashboard() {
             </div>
             <div style="text-align: center; margin: 12px 0;">
                 <div style="font-size: 34px; font-weight: 800; font-family: var(--font-mono); color: ${data.available > 0 ? "#60a5fa" : "#fb7185"};">${data.available}</div>
-                <div style="color: var(--text-secondary); font-size: 12px;">disponibles de ${data.total}</div>
+                <div style="color: var(--text-secondary); font-size: 12px;">disponibles de ${data.total}${extraSub}</div>
             </div>
             <div style="height: 6px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden; margin: 10px 0;">
                 <div style="height: 100%; width: ${pct}%; background: linear-gradient(90deg, var(--accent-primary), var(--accent-danger)); border-radius: 999px;"></div>
             </div>
             <div style="text-align: center; font-size: 12px; color: var(--text-muted);">
-                Ocupados: ${data.occupied} (${pct}%)${data.blocked > 0 ? ` • 🔒 Sin vender: ${data.blocked}` : ""}
+                Ocupados: ${data.occupied} (${pct}%)${data.occupiedExtras > 0 ? ` • ➕ ${data.occupiedExtras} extra${data.occupiedExtras > 1 ? "s" : ""}` : ""}${data.blocked > 0 ? ` • 🔒 Sin vender: ${data.blocked}` : ""}
             </div>
         `;
         dashboardAccounts.appendChild(card);
@@ -4912,9 +6849,13 @@ function updateFinanceView() {
         if (isPaymentInSelectedMonth(client.paymentDate) && isClientActive(client)) {
             client.assignments.forEach((ass) => {
                 if (!platformIncome[ass.platform]) platformIncome[ass.platform] = 0;
-                const acc = appData.accounts.find(
-                    (a) => a.email === ass.accountEmail && a.platform === ass.platform,
-                );
+                const acc = appData.accounts.find((a) => {
+                    if (ass.accountId && a.id === ass.accountId) return true;
+                    if (a.platform !== ass.platform) return false;
+                    if (platformHasSubtypes(a.platform) && a.deviceType !== ass.deviceType) return false;
+                    const assBase = (ass.baseAccountEmail || ass.accountEmail || "").trim().toLowerCase();
+                    return a.email === ass.accountEmail || getAccountBaseEmail(a) === assBase;
+                });
                 if (acc) {
                     const months = ass.durationMonths || 1;
                     const price = acc.pricePerProfile * months * (months === 3 ? time3mFactor : 1);
@@ -4927,7 +6868,7 @@ function updateFinanceView() {
     const platformCosts = {};
     appData.accounts.forEach((acc) => {
         if (!platformCosts[acc.platform]) platformCosts[acc.platform] = 0;
-        platformCosts[acc.platform] += acc.cost;
+        platformCosts[acc.platform] += getAccountMonthlyCost(acc);
     });
 
     const allPlatforms = [...new Set([...Object.keys(platformIncome), ...Object.keys(platformCosts)])];
@@ -4981,36 +6922,46 @@ function updateFinanceView() {
 
     appData.accounts.forEach((acc) => {
         if (platformHasSubtypes(acc.platform)) {
+            const baseDisplay = getAccountBaseEmailDisplay(acc);
             if (!subtypeAccountsByPlatform[acc.platform]) subtypeAccountsByPlatform[acc.platform] = {};
-            if (!subtypeAccountsByPlatform[acc.platform][acc.email]) subtypeAccountsByPlatform[acc.platform][acc.email] = [];
-            subtypeAccountsByPlatform[acc.platform][acc.email].push(acc);
+            if (!subtypeAccountsByPlatform[acc.platform][baseDisplay]) subtypeAccountsByPlatform[acc.platform][baseDisplay] = [];
+            subtypeAccountsByPlatform[acc.platform][baseDisplay].push(acc);
         } else {
             otherAccounts.push(acc);
         }
     });
 
-    Object.entries(subtypeAccountsByPlatform).forEach(([platform, byEmail]) => {
+    Object.entries(subtypeAccountsByPlatform)
+        .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+        .forEach(([platform, byEmail]) => {
         const platformGroup = document.createElement("optgroup");
         platformGroup.label = `${getPlatformConfig(platform).icon} ${platform} (por cuenta de correo)`;
-        Object.entries(byEmail).forEach(([email, accounts]) => {
-            const totalCost = accounts.reduce((sum, a) => sum + a.cost, 0);
+        Object.entries(byEmail)
+            .sort((a, b) => a[0].localeCompare(b[0], "es", { sensitivity: "base" }))
+            .forEach(([email, accounts]) => {
+            const totalCost = accounts.reduce((sum, a) => sum + getAccountMonthlyCost(a), 0);
+            const extrasActive = accounts.reduce((sum, a) => sum + getAccountOccupiedExtras(a), 0);
             const types = accounts.map((a) => a.deviceType).join(" + ");
             const option = document.createElement("option");
             option.value = accounts[0].id;
             option.dataset.subtypeGroup = JSON.stringify(accounts.map((a) => a.id));
-            option.textContent = `${email} (${types}) - $${totalCost.toFixed(2)}/mes`;
+            option.dataset.amount = totalCost.toFixed(2);
+            option.textContent = `${email} (${types}${extrasActive > 0 ? `, +${extrasActive} extra` : ""}) - $${totalCost.toFixed(2)}/mes`;
             platformGroup.appendChild(option);
         });
         select.appendChild(platformGroup);
     });
 
     if (otherAccounts.length > 0) {
+        otherAccounts.sort((a, b) => compareAccountsAlphabetically(a.platform, a.email, b.platform, b.email));
         const otherGroup = document.createElement("optgroup");
         otherGroup.label = "📺 Otras Plataformas";
         otherAccounts.forEach((acc) => {
+            const realCost = getAccountMonthlyCost(acc);
             const option = document.createElement("option");
             option.value = acc.id;
-            option.textContent = `${acc.platform} - ${acc.email} ($${acc.cost.toFixed(2)}/mes)`;
+            option.dataset.amount = realCost.toFixed(2);
+            option.textContent = `${acc.platform} - ${acc.email} ($${realCost.toFixed(2)}/mes)`;
             otherGroup.appendChild(option);
         });
         select.appendChild(otherGroup);
@@ -5044,27 +6995,65 @@ function updateFinanceView() {
     const upcoming = document.getElementById("upcomingPayments");
     if (!upcoming) return;
 
-    const nextPayments = appData.accounts
-        .map((a) => ({ ...a, daysLeft: getDaysRemaining(a.nextPayment) }))
+    const billEntries = [];
+    Object.entries(subtypeAccountsByPlatform).forEach(([platform, byEmail]) => {
+        Object.entries(byEmail).forEach(([email, accounts]) => {
+            const totalCost = accounts.reduce((s, a) => s + getAccountMonthlyCost(a), 0);
+            const extrasActive = accounts.reduce((s, a) => s + getAccountOccupiedExtras(a), 0);
+            const earliest = accounts.reduce((best, a) =>
+                getDaysRemaining(a.nextPayment) < getDaysRemaining(best.nextPayment) ? a : best
+            );
+            billEntries.push({
+                ids: accounts.map((a) => a.id),
+                platform,
+                email,
+                subtitle: accounts.map((a) => a.deviceType).join(" + "),
+                totalCost,
+                extrasActive,
+                nextPayment: earliest.nextPayment,
+                daysLeft: getDaysRemaining(earliest.nextPayment),
+            });
+        });
+    });
+
+    otherAccounts.forEach((acc) => {
+        billEntries.push({
+            ids: [acc.id],
+            platform: acc.platform,
+            email: acc.email,
+            subtitle: "",
+            totalCost: getAccountMonthlyCost(acc),
+            extrasActive: 0,
+            nextPayment: acc.nextPayment,
+            daysLeft: getDaysRemaining(acc.nextPayment),
+        });
+    });
+
+    const nextPayments = billEntries
         .sort((a, b) => a.daysLeft - b.daysLeft)
         .slice(0, 6);
 
     if (nextPayments.length > 0) {
         upcoming.innerHTML = "";
-        nextPayments.forEach((acc) => {
-            const borderColor = acc.daysLeft <= 3 ? "var(--accent-danger)" : acc.daysLeft <= 7 ? "var(--warning)" : "var(--accent-primary)";
+        nextPayments.forEach((bill) => {
+            const borderColor = bill.daysLeft <= 3 ? "var(--accent-danger)" : bill.daysLeft <= 7 ? "var(--warning)" : "var(--accent-primary)";
             const div = document.createElement("div");
             div.style.cssText = `padding: 12px 14px; background: var(--bg-secondary); border-radius: 10px; margin-bottom: 9px; font-size: 12.5px; border: 1px solid var(--border-subtle); border-left: 3px solid ${borderColor};`;
             div.innerHTML = `
                 <div style="display: flex; justify-content: space-between; gap: 8px;">
-                    <span style="font-weight: 600;">${platformIconInline(acc.platform, 15)} ${acc.platform} ${platformHasSubtypes(acc.platform) ? `(${acc.deviceType})` : ""}</span>
+                    <span style="font-weight: 600;">${platformIconInline(bill.platform, 15)} ${bill.platform}${bill.subtitle ? ` <small style="color: var(--text-muted);">(${bill.subtitle})</small>` : ""}</span>
                     <span style="color: ${borderColor}; font-weight: 700; font-family: var(--font-mono);">
-                        ${formatDaysBadge(acc.daysLeft)}
+                        ${formatDaysBadge(bill.daysLeft)}
                     </span>
                 </div>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">${bill.email}</div>
                 <div style="color: var(--text-secondary); margin-top: 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <span><strong style="font-family: var(--font-mono);">$${acc.cost.toFixed(2)}</strong> • <span class="date-display">${formatDate(acc.nextPayment)}</span></span>
-                    <button type="button" class="btn btn-danger" onclick="quickPayAccount(${acc.id})" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;">
+                    <span>
+                        <strong style="font-family: var(--font-mono);">$${bill.totalCost.toFixed(2)}</strong>
+                        ${bill.extrasActive > 0 ? `<small style="color: #fcd34d;">(+${bill.extrasActive} extra)</small>` : ""}
+                        • <span class="date-display">${formatDate(bill.nextPayment)}</span>
+                    </span>
+                    <button type="button" class="btn btn-danger" onclick="quickPayAccount([${bill.ids.join(",")}])" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;">
                         💳 Marcar Pagado
                     </button>
                 </div>
@@ -5076,12 +7065,26 @@ function updateFinanceView() {
     }
 }
 
-function quickPayAccount(accountId) {
-    const account = appData.accounts.find((a) => a.id === accountId);
-    if (!account) return;
+function onPaymentAccountChange() {
+    const select = document.getElementById("paymentAccount");
+    const amountInput = document.getElementById("paymentAmount");
+    if (!select || !amountInput) return;
+    const opt = select.options[select.selectedIndex];
+    if (opt && opt.dataset.amount) {
+        amountInput.value = opt.dataset.amount;
+    }
+}
 
-    const label = `${account.platform}${platformHasSubtypes(account.platform) ? " (" + account.deviceType + ")" : ""} — ${account.email}`;
-    const amountStr = prompt(`💳 Registrar pago de:\n${label}\n\nMonto a pagar:`, account.cost.toFixed(2));
+function quickPayAccount(accountIds) {
+    const ids = Array.isArray(accountIds) ? accountIds : [accountIds];
+    const accounts = appData.accounts.filter((a) => ids.includes(a.id));
+    if (accounts.length === 0) return;
+
+    const first = accounts[0];
+    const totalCost = accounts.reduce((s, a) => s + getAccountMonthlyCost(a), 0);
+    const extrasActive = accounts.reduce((s, a) => s + getAccountOccupiedExtras(a), 0);
+    const label = `${first.platform} — ${first.email}${extrasActive > 0 ? ` (incluye ${extrasActive} extra${extrasActive > 1 ? "s" : ""})` : ""}`;
+    const amountStr = prompt(`💳 Registrar pago de:\n${label}\n\nMonto a pagar:`, totalCost.toFixed(2));
     if (amountStr === null) return;
 
     const amount = parseFloat(amountStr);
@@ -5097,14 +7100,16 @@ function quickPayAccount(accountId) {
 
     appData.payments.push({
         id: Date.now(),
-        accountId: account.id,
-        platform: account.platform,
-        email: account.email,
+        accountId: first.id,
+        platform: first.platform,
+        email: first.email,
         amount,
         date: dateStr,
         nextPayment,
     });
-    account.nextPayment = nextPayment;
+    accounts.forEach((acc) => {
+        acc.nextPayment = nextPayment;
+    });
 
     saveData().then(() => {
         updateFinanceView();
@@ -5128,24 +7133,22 @@ document.getElementById("paymentForm").addEventListener("submit", function (e) {
 
     const amount = parseFloat(document.getElementById("paymentAmount").value);
     const date = document.getElementById("paymentDate").value;
-    const amountPerAccount = amount / accountIds.length;
     const nextPaymentStr = toLocalDateInputValue(calculateExpiryDate(parseLocalDate(date), 1));
 
-    accountIds.forEach((accId, index) => {
-        const account = appData.accounts.find((a) => a.id === accId);
-        if (!account) return;
+    const targetAccounts = appData.accounts.filter((a) => accountIds.includes(a.id));
+    if (targetAccounts.length === 0) return;
 
-        const payment = {
-            id: Date.now() + index,
-            accountId: accId,
-            platform: account.platform,
-            email: account.email,
-            amount: accountIds.length === 1 ? amount : amountPerAccount,
-            date,
-            nextPayment: nextPaymentStr,
-        };
+    appData.payments.push({
+        id: Date.now(),
+        accountId: targetAccounts[0].id,
+        platform: targetAccounts[0].platform,
+        email: targetAccounts[0].email,
+        amount,
+        date,
+        nextPayment: nextPaymentStr,
+    });
 
-        appData.payments.push(payment);
+    targetAccounts.forEach((account) => {
         account.nextPayment = nextPaymentStr;
     });
 
