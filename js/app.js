@@ -1572,6 +1572,181 @@ function saveBuiltinLogo() {
 }
 
 // =========================================================
+// Espejo Público para Oferta_Streaming (sin credenciales)
+// =========================================================
+
+let lastSyncedCatalogJson = "";
+let lastSyncedClientsMap = null;
+
+function buildPublicCatalogPayload() {
+    const discountSettings = normalizeDiscountSettings(appData.discountSettings);
+    const time3mRate = (discountSettings.time3mEnabled && discountSettings.time3mPercent > 0)
+        ? discountSettings.time3mPercent / 100
+        : 0;
+
+    const platforms = [];
+    const activeNames = getAllActiveCatalogPlatformNames();
+
+    activeNames.forEach((name) => {
+        const cfg = getPlatformConfig(name);
+        const logo = getPlatformLogo(name) || null;
+        const colorHex = cfg.customColorHex || null;
+        const icon = cfg.icon || "📺";
+
+        if (platformHasSubtypes(name)) {
+            Object.keys(cfg.subtypes || {}).forEach((subtype) => {
+                const matching = (appData.accounts || []).filter(
+                    (a) => a.platform === name && a.deviceType === subtype
+                );
+                const def = getPlatformDefaults(name, subtype);
+                const rawPrice = matching.length > 0
+                    ? Number(matching[0].pricePerProfile || 0)
+                    : Number((def && def.price) || 0);
+
+                if (rawPrice <= 0) return;
+
+                const available = matching.reduce(
+                    (sum, a) => sum + (a.profiles || []).filter(isProfileSellable).length,
+                    0
+                );
+
+                platforms.push({
+                    id: `${name}::${subtype}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                    platform: name,
+                    deviceType: subtype,
+                    monthlyPrice: rawPrice,
+                    quarterlyPrice: Math.round(rawPrice * 3 * (1 - time3mRate)),
+                    icon,
+                    colorHex,
+                    logo,
+                    hasAccounts: matching.length > 0,
+                    inStock: available > 0,
+                });
+            });
+        } else {
+            const matching = (appData.accounts || []).filter((a) => a.platform === name);
+            const def = getPlatformDefaults(name, null);
+            const rawPrice = matching.length > 0
+                ? Number(matching[0].pricePerProfile || 0)
+                : Number((def && def.price) || 0);
+
+            if (rawPrice <= 0) return;
+
+            const available = matching.reduce(
+                (sum, a) => sum + (a.profiles || []).filter(isProfileSellable).length,
+                0
+            );
+
+            platforms.push({
+                id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                platform: name,
+                deviceType: "",
+                monthlyPrice: rawPrice,
+                quarterlyPrice: Math.round(rawPrice * 3 * (1 - time3mRate)),
+                icon,
+                colorHex,
+                logo,
+                hasAccounts: matching.length > 0,
+                inStock: available > 0,
+            });
+        }
+    });
+
+    const promos = (appData.promos || [])
+        .filter((p) => p && p.active)
+        .map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.description || "",
+            scope: p.scope,
+            discountMode: p.discountMode,
+            flatPercent: Number(p.flatPercent || 0),
+            tiers: {
+                1: Number((p.tiers && p.tiers[1]) || 0),
+                2: Number((p.tiers && p.tiers[2]) || 0),
+                3: Number((p.tiers && p.tiers[3]) || 0),
+            },
+            platforms: Array.isArray(p.platforms) ? p.platforms : [],
+            autoApply: !!p.autoApply,
+        }));
+
+    return {
+        platforms,
+        discountSettings,
+        promos,
+    };
+}
+
+async function syncPublicClients() {
+    const nextMap = {};
+    (appData.clients || []).forEach((c) => {
+        if (!c || !c.pin) return;
+        const firstName = (c.firstName || (c.name ? c.name.trim().split(/\s+/)[0] : "") || "Cliente").trim();
+        nextMap[String(c.pin)] = {
+            firstName,
+            platformHistory: getClientPlatformHistory(c).sort(),
+            hasCompletedFirstPurchase: c.hasCompletedFirstPurchase !== false,
+        };
+    });
+
+    if (lastSyncedClientsMap === null) {
+        lastSyncedClientsMap = {};
+        try {
+            const snap = await db.collection("publicClients").get();
+            snap.forEach((doc) => {
+                lastSyncedClientsMap[doc.id] = doc.data();
+            });
+        } catch (err) {
+            console.warn("⚠️ No se pudo leer publicClients:", err);
+        }
+    }
+
+    const ops = [];
+    Object.entries(nextMap).forEach(([pin, payload]) => {
+        if (JSON.stringify(lastSyncedClientsMap[pin]) !== JSON.stringify(payload)) {
+            ops.push({ type: "set", pin, payload });
+        }
+    });
+    Object.keys(lastSyncedClientsMap).forEach((pin) => {
+        if (!nextMap[pin]) {
+            ops.push({ type: "delete", pin });
+        }
+    });
+
+    if (ops.length === 0) return;
+
+    for (let i = 0; i < ops.length; i += 400) {
+        const batch = db.batch();
+        ops.slice(i, i + 400).forEach((op) => {
+            const ref = db.collection("publicClients").doc(op.pin);
+            if (op.type === "set") batch.set(ref, op.payload);
+            else batch.delete(ref);
+        });
+        await batch.commit();
+    }
+
+    lastSyncedClientsMap = nextMap;
+}
+
+function syncPublicMirror() {
+    const payload = buildPublicCatalogPayload();
+    const json = JSON.stringify(payload);
+
+    const catalogPromise = json !== lastSyncedCatalogJson
+        ? db.collection("publicCatalog").doc("current").set({
+            ...payload,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        }).then(() => {
+            lastSyncedCatalogJson = json;
+        })
+        : Promise.resolve();
+
+    return Promise.all([catalogPromise, syncPublicClients()]).catch((err) => {
+        console.warn("⚠️ Error sincronizando catálogo público:", err);
+    });
+}
+
+// =========================================================
 // Firebase Persistencia & Migraciones
 // =========================================================
 
@@ -1589,6 +1764,8 @@ function saveData() {
         lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
     }).then(() => {
         console.log("✅ Guardado en Firebase");
+        syncPublicMirror();
+    })
     }).catch((error) => {
         console.error("❌ Error guardando:", error);
         localStorage.setItem("freshRiffData", JSON.stringify(appData));
@@ -1864,6 +2041,8 @@ function loadData() {
                 return saveData();
             }
         }
+        if (migratedPlatforms || migratedWildcards || migratedHistory || seededPromos) saveData();
+            else syncPublicMirror();
         isDataLoaded = true;
         updateAllViews();
     }).catch((error) => {
