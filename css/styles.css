@@ -2324,3 +2324,255 @@ input::placeholder {
         grid-template-columns: 1fr;
     }
 }
+
+/* =========================================================
+   v5 Additions — Hybrid Accounts (Base Hogar + Miembros Extra)
+   ========================================================= */
+
+.slot-extra {
+    position: relative;
+}
+
+.slot-extra::after {
+    content: "➕";
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    font-size: 9px;
+    line-height: 1;
+    background: var(--bg-primary);
+    border-radius: 50%;
+    padding: 2px;
+    border: 1px solid rgba(192, 132, 252, 0.55);
+}
+
+.slot-extra-available {
+    background: rgba(168, 85, 247, 0.08);
+    border-color: rgba(192, 132, 252, 0.55);
+    border-style: dashed;
+    color: #c084fc;
+}
+
+.badge-extra {
+    background: rgba(168, 85, 247, 0.14);
+    color: #c084fc;
+    border: 1px solid rgba(168, 85, 247, 0.32);
+}
+
+.badge-extra-active {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.extra-cost-warning {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    color: #fcd34d;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.hybrid-slots-hint {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(59, 130, 246, 0.1);
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    color: #cbd5e1;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.global-price-inputs-3 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 768px) {
+    .global-price-inputs-3 {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* =========================================================
+   v6 Additions — Smart Alternate Credentials
+   ========================================================= */
+
+.profile-slot {
+    position: relative;
+}
+
+.slot-custom-email {
+    box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.75);
+}
+
+.slot-custom-email::before {
+    content: "📧";
+    position: absolute;
+    bottom: -6px;
+    left: -6px;
+    font-size: 9px;
+    line-height: 1;
+    background: var(--bg-primary);
+    border-radius: 50%;
+    padding: 2px;
+    border: 1px solid rgba(56, 189, 248, 0.65);
+}
+
+.smart-alt-creds-list {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.smart-alt-cred-item {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 9px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.smart-alt-cred-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.smart-alt-cred-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #7dd3fc;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+
+.smart-alt-cred-tag.tag-client {
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.35);
+}
+
+.smart-alt-cred-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-primary);
+    word-break: break-all;
+}
+
+.alt-email-callout {
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    border-radius: 7px;
+    padding: 6px 9px;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    color: #bae6fd;
+    line-height: 1.4;
+}
+
+.alt-email-callout.callout-client {
+    background: rgba(245, 158, 11, 0.1);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #fde68a;
+}
+
+.edit-ass-actions-5 {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 600px) {
+    .edit-ass-actions-5 {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+.badge-wildcard-base {
+    background: rgba(59, 130, 246, 0.16);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.36);
+}
+
+.wildcard-mgr-section {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 13px 14px;
+    margin-bottom: 14px;
+}
+
+.wildcard-mgr-section.section-extra {
+    border-color: rgba(192, 132, 252, 0.3);
+    background: rgba(168, 85, 247, 0.05);
+}
+
+.wildcard-mgr-title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.wildcard-slot-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    margin-bottom: 8px;
+}
+
+.wildcard-slot-row:last-child {
+    margin-bottom: 0;
+}
+
+.wildcard-slot-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 170px;
+    flex: 1;
+}
+
+.wildcard-slot-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+}
