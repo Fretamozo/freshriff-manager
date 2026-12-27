@@ -2028,7 +2028,11 @@ function loadData() {
             const migratedWildcards = migrateWildcardProfiles();
             const migratedHistory = migrateClientPlatformHistory();
             rebuildPlatformConfig();
-            if (migratedPlatforms || migratedWildcards || migratedHistory || seededPromos) saveData();
+            if (migratedPlatforms || migratedWildcards || migratedHistory || seededPromos) {
+                saveData();
+            } else {
+                syncPublicMirror();
+            }
         } else {
             const saved = localStorage.getItem("freshRiffData");
             if (saved) {
@@ -2040,8 +2044,6 @@ function loadData() {
                 return saveData();
             }
         }
-        if (migratedPlatforms || migratedWildcards || migratedHistory || seededPromos) saveData();
-            else syncPublicMirror();
         isDataLoaded = true;
         updateAllViews();
     }).catch((error) => {
