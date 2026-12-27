@@ -497,7 +497,7 @@
                         <form id="paymentForm">
                             <div class="form-group">
                                 <label>Cuenta a Pagar</label>
-                                <select id="paymentAccount" required></select>
+                                <select id="paymentAccount" required onchange="onPaymentAccountChange()"></select>
                             </div>
                             <div class="form-group">
                                 <label>Monto Pagado</label>
@@ -800,9 +800,10 @@
                         <select id="accDeviceType" required onchange="validateDeviceType()">
                             <option value="">Selecciona el tipo...</option>
                         </select>
-                        <small class="form-hint">
-                            Obligatorio para esta plataforma. Si tenés varias categorías con el mismo email, registralas por separado.
+                        <small class="form-hint" id="deviceTypeHint">
+                            Podés registrar la cuenta completa (Común + Smart juntos) o solo una mitad si ya tenés la otra cargada.
                         </small>
+                        <div id="hybridSlotsHint" class="hybrid-slots-hint" style="display: none;"></div>
                     </div>
 
                     <div class="grid-2">
@@ -816,10 +817,21 @@
                         </div>
                     </div>
 
-                    <div class="form-group">
+                    <div class="form-group" id="singlePriceGroup">
                         <label class="field-label-required">Precio de Venta por Perfil</label>
                         <input type="number" id="accPrice" required step="0.01" placeholder="0.00" />
                         <small class="form-hint">Lo que cobras al cliente por cada perfil</small>
+                    </div>
+
+                    <div class="grid-2" id="hybridDualPriceGroup" style="display: none;">
+                        <div class="form-group">
+                            <label class="field-label-required" id="accPriceCommonLabel">Precio Perfil Común ($)</label>
+                            <input type="number" id="accPriceCommon" step="0.01" placeholder="0.00" />
+                        </div>
+                        <div class="form-group">
+                            <label class="field-label-required" id="accPriceSmartLabel">Precio Perfil Smart ($)</label>
+                            <input type="number" id="accPriceSmart" step="0.01" placeholder="0.00" />
+                        </div>
                     </div>
 
                     <div class="highlight-panel danger-panel" style="margin-top: 16px;">
@@ -828,14 +840,19 @@
                         </h4>
                         <div class="grid-2">
                             <div class="form-group" style="margin-bottom: 0;">
-                                <label class="field-label-required">Costo Mensual Total</label>
-                                <input type="number" id="accCost" required step="0.01" placeholder="0.00" />
-                                <small class="form-hint">Lo que pagas TÚ mensualmente</small>
+                                <label class="field-label-required" id="accCostLabel">Costo Mensual Total</label>
+                                <input type="number" id="accCost" required step="0.01" min="0" placeholder="0.00" />
+                                <small class="form-hint" id="accCostHint">Lo que pagas TÚ mensualmente</small>
                             </div>
                             <div class="form-group" style="margin-bottom: 0;">
                                 <label class="field-label-required">Fecha del Próximo Pago</label>
                                 <input type="date" id="accNextPayment" required />
                             </div>
+                        </div>
+                        <div class="form-group" id="extraCostGroup" style="display: none; margin-top: 14px; margin-bottom: 0;">
+                            <label>➕ Costo por Miembro Extra Smart ($)</label>
+                            <input type="number" id="accExtraCost" step="0.01" min="0" placeholder="0.00" value="0" />
+                            <small class="form-hint">Solo se suma a tu costo mensual cuando vendés un perfil ➕ Extra (0 si queda libre).</small>
                         </div>
                     </div>
 
@@ -865,9 +882,13 @@
                             <input type="text" id="editAccDeviceType" readonly class="input-readonly" />
                         </div>
                     </div>
+                    <div id="editBaseEmailBanner" class="info-box" style="display: none; margin: 0 0 14px 0; padding: 10px 13px; font-size: 12.5px;">
+                        🔗 <strong>Cuenta base (agrupación):</strong> <span id="editBaseEmailDisplay" style="font-family: var(--font-mono); color: #93c5fd;"></span><br />
+                        <small class="form-hint" style="margin-top: 2px;">Si cambiás el correo Smart de abajo, seguirá agrupada dentro de esta misma caja.</small>
+                    </div>
                     <div class="grid-2">
                         <div class="form-group">
-                            <label class="field-label-required">Correo Electrónico</label>
+                            <label class="field-label-required" id="editAccEmailLabel">Correo Electrónico</label>
                             <input type="email" id="editAccEmail" required placeholder="cuenta@email.com" />
                         </div>
                         <div class="form-group">
@@ -875,19 +896,28 @@
                             <input type="text" id="editAccPassword" required placeholder="Contraseña" />
                         </div>
                     </div>
-                    <div class="grid-3">
+                    <div class="grid-3" id="editAccPricingGrid">
                         <div class="form-group">
                             <label class="field-label-required">Precio / Perfil</label>
                             <input type="number" id="editAccPrice" required step="0.01" placeholder="0.00" />
                         </div>
-                        <div class="form-group">
-                            <label class="field-label-required">Costo Mensual</label>
-                            <input type="number" id="editAccCost" required step="0.01" placeholder="0.00" />
+                        <div class="form-group" id="editAccCostGroup">
+                            <label class="field-label-required" id="editAccCostLabel">Costo Mensual</label>
+                            <input type="number" id="editAccCost" required step="0.01" min="0" placeholder="0.00" />
+                            <div id="editAccLegacyCostHint" style="display: none; margin-top: 6px; font-size: 11.5px; color: #fcd34d;">
+                                ⚠️ Ya hay costo base en Común.
+                                <button type="button" class="btn-copy-sm" style="margin-left: 4px; padding: 2px 7px; font-size: 10.5px;" onclick="zeroLegacySmartCost()">Pasar a $0</button>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label class="field-label-required">Próximo Pago</label>
                             <input type="date" id="editAccNextPayment" required />
                         </div>
+                    </div>
+                    <div class="form-group highlight-panel danger-panel" id="editExtraCostGroup" style="display: none; margin-top: 4px;">
+                        <label>➕ Costo por Miembro Extra Smart ($)</label>
+                        <input type="number" id="editAccExtraCost" step="0.01" min="0" placeholder="0.00" />
+                        <small class="form-hint" id="editSmartCostIncludedNote">El perfil Smart base ya está incluido en el costo de la cuenta base ($0 extra). Este valor es aparte y solo se suma cuando se ocupa un ➕ Miembro Extra.</small>
                     </div>
                     <div class="modal-footer-actions">
                         <button type="submit" class="btn btn-primary" style="flex: 2">
@@ -1146,6 +1176,122 @@
                         Cancelar
                     </button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Modal Configuración Smart por Primera Vez (al mover comodín) -->
+        <div id="autoSmartSetupModal" class="modal">
+            <div class="modal-content" style="max-width: 470px">
+                <div class="modal-header">
+                    <h2 class="modal-title primary" id="autoSmartSetupTitle">✨ Configurar Smart (1ra vez)</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('autoSmartSetupModal')">&times;</button>
+                </div>
+                <form id="autoSmartSetupForm">
+                    <input type="hidden" id="autoSmartSourceAccountId" />
+                    <div class="info-box" style="margin-top: 0;">
+                        <strong>💡 Solo te lo preguntamos esta vez:</strong><br />
+                        <span id="autoSmartSetupDesc">Todavía no tenés un precio Smart registrado para esta plataforma. Una vez guardado, las próximas cuentas crearán su sección Smart automáticamente con estos valores y siempre podrás modificarlos después.</span>
+                    </div>
+                    <div class="form-group">
+                        <label class="field-label-required" id="autoSmartPriceLabel">Precio de venta por perfil Smart ($)</label>
+                        <input type="number" id="autoSmartPrice" required step="0.01" min="0" placeholder="Ej: 16500" style="font-family: var(--font-mono);" />
+                    </div>
+                    <div class="form-group">
+                        <label id="autoSmartExtraCostLabel">➕ Costo por Miembro Extra Smart ($)</label>
+                        <input type="number" id="autoSmartExtraCost" step="0.01" min="0" value="0" placeholder="0.00" style="font-family: var(--font-mono);" />
+                        <small class="form-hint">Lo que pagás por cada Miembro Extra cuando lo vendés (podés dejar 0 y cargarlo después en 🧩 Plataformas).</small>
+                    </div>
+                    <div class="modal-footer-actions">
+                        <button type="submit" class="btn btn-success" style="flex: 2">
+                            ✨ Crear Smart y Mover Comodín
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="closeModal('autoSmartSetupModal')" style="flex: 1">
+                            Cancelar
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Modal Elegir / Intercambiar Comodín vs Miembros Extra -->
+        <div id="wildcardManagerModal" class="modal modal-nested">
+            <div class="modal-content" style="max-width: 560px">
+                <div class="modal-header">
+                    <h2 class="modal-title primary" id="wildcardMgrTitle">🎯 Elegir quién usa el Comodín</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('wildcardManagerModal')">&times;</button>
+                </div>
+                <input type="hidden" id="wildcardMgrAccountId" />
+                <div class="info-box" style="margin-top: 0; margin-bottom: 14px;">
+                    🔗 <strong>Cuenta base (Comodín):</strong> <span id="wildcardMgrBaseEmail" style="font-family: var(--font-mono); color: #93c5fd;"></span><br />
+                    <small class="form-hint" style="margin-top: 3px;">El <strong>🔀 Comodín</strong> siempre usa el correo y contraseña de la cuenta base ($0 extra). Solo los <strong>➕ Miembros Extra</strong> pueden cambiar su correo y contraseña.</small>
+                </div>
+                <div id="wildcardMgrContent"></div>
+                <div class="modal-footer-actions" style="margin-top: 14px;">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('wildcardManagerModal')" style="width: 100%;">
+                        Cerrar
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Credenciales Alternativas de Miembros Extra -->
+        <div id="smartProfileCredsModal" class="modal modal-nested">
+            <div class="modal-content" style="max-width: 500px">
+                <div class="modal-header">
+                    <h2 class="modal-title primary" id="smartCredsModalTitle">🔑 Credenciales de Miembros Extra</h2>
+                    <button type="button" class="close-btn" onclick="closeModal('smartProfileCredsModal')">&times;</button>
+                </div>
+                <form id="smartProfileCredsForm">
+                    <input type="hidden" id="smartCredsAccountId" />
+                    <div class="info-box" style="margin-top: 0; margin-bottom: 16px;">
+                        🔗 <strong>Cuenta base (agrupación):</strong> <span id="smartCredsBaseEmail" style="font-family: var(--font-mono); color: #93c5fd;"></span><br />
+                        <small class="form-hint" style="margin-top: 3px;">El <strong>🔀 Comodín</strong> siempre usa el correo base. Acá configurás el correo y contraseña de los <strong>➕ Miembros Extra</strong> (sin desvincularlos de la caja principal).</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="field-label-required">Miembro Extra</label>
+                        <select id="smartCredsProfileSelect" onchange="onSmartCredsProfileChange()"></select>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="field-label-required">Correo que usa este perfil</label>
+                        <select id="smartCredsMode" onchange="onSmartCredsModeChange()">
+                            <option value="base">🏠 Mismo correo de la cuenta base</option>
+                            <option value="other_gmail">📧 Otro Gmail mío (correo alternativo propio)</option>
+                            <option value="client_email">👤 Correo propio del cliente</option>
+                        </select>
+                    </div>
+
+                    <div id="smartCredsCustomFields" class="highlight-panel danger-panel" style="display: none; margin-bottom: 16px;">
+                        <div class="form-group">
+                            <label class="field-label-required">Correo electrónico de acceso</label>
+                            <input type="email" id="smartCredsEmail" placeholder="otrocorreo@gmail.com" />
+                        </div>
+                        <div id="smartCredsClientPassToggleWrap" style="display: none; margin-bottom: 12px;">
+                            <label class="checkbox-card" for="smartCredsClientOwnPass">
+                                <input type="checkbox" id="smartCredsClientOwnPass" onchange="onSmartCredsClientOwnPassChange()" />
+                                <span>Contraseña a cargo del cliente (la configuró él)</span>
+                            </label>
+                        </div>
+                        <div class="form-group" id="smartCredsPasswordGroup" style="margin-bottom: 0;">
+                            <label id="smartCredsPasswordLabel">Contraseña</label>
+                            <input type="text" id="smartCredsPassword" placeholder="Contraseña de este correo" />
+                            <small class="form-hint" id="smartCredsPasswordHint">Se copiará exactamente como la cargues acá.</small>
+                        </div>
+                    </div>
+
+                    <div class="modal-footer-actions">
+                        <button type="submit" class="btn btn-primary" style="flex: 2">
+                            💾 Guardar Credenciales
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="copyFromSmartCredsModal()" title="Copiar credenciales actuales">
+                            📋 Copiar
+                        </button>
+                        <button type="button" class="btn btn-ghost" onclick="closeModal('smartProfileCredsModal')">
+                            Cerrar
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
