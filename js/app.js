@@ -773,12 +773,75 @@ function isPromoEligibleForClientContext(promo, client, isNewClient) {
     return true;
 }
 
+function getAllPromoPlatformTargets() {
+    const targets = [];
+    getAllActiveCatalogPlatformNames().forEach((name) => {
+        const cfg = getPlatformConfig(name);
+        if (platformHasSubtypes(name) && cfg.subtypes) {
+            Object.keys(cfg.subtypes).forEach((subtype) => {
+                targets.push({
+                    key: `${name}::${subtype}`,
+                    platform: name,
+                    deviceType: subtype,
+                    label: `${name} (${subtype})`,
+                });
+            });
+        } else {
+            targets.push({
+                key: name,
+                platform: name,
+                deviceType: "",
+                label: name,
+            });
+        }
+    });
+    return targets;
+}
+
+function formatPromoTargetLabel(targetKey) {
+    if (!targetKey) return "";
+    if (targetKey.includes("::")) {
+        const [p, st] = targetKey.split("::");
+        return `${p} (${st})`;
+    }
+    return targetKey;
+}
+
+function itemMatchesPromoTarget(item, targetKey) {
+    if (!item || !targetKey) return false;
+    if (targetKey.includes("::")) {
+        const [p, st] = targetKey.split("::");
+        return item.platform === p && (item.deviceType || "") === st;
+    }
+    return item.platform === targetKey;
+}
+
+function getPromoMatchModeLabel(mode) {
+    if (mode === "all_required") return "🔒 Combo obligatorio";
+    if (mode === "exact_only") return "🎯 Combo exclusivo";
+    return "✅ Cualquiera";
+}
+
+function handlePromoPlatformMatchChange() {
+    const mode = document.getElementById("promoPlatformMatchMode").value;
+    const hint = document.getElementById("promoPlatformMatchHint");
+    if (!hint) return;
+    if (mode === "all_required") {
+        hint.textContent = "El cliente DEBE contratar todas las opciones tildadas abajo para activar la promo. Si agrega otra app aparte, esa extra no recibe este descuento.";
+    } else if (mode === "exact_only") {
+        hint.textContent = "El cliente DEBE contratar exactamente las opciones tildadas abajo. Si agrega otra distinta o cambia un perfil (ej. Smart en vez de Común), la promo no aplica.";
+    } else {
+        hint.textContent = "Aplica a cada app elegida que coincida con las tildadas (si no tildás ninguna, aplica a todo el catálogo).";
+    }
+}
+
 function isItemEligibleForPromo(item, promo, client, isNewClient) {
     if (!promo || !promo.active) return false;
 
-    // Verificar filtro de plataformas de la promo
+    // Verificar filtro de plataformas / perfiles (Smart vs Común)
     if (Array.isArray(promo.platforms) && promo.platforms.length > 0) {
-        if (!promo.platforms.includes(item.platform)) return false;
+        const matchesTarget = promo.platforms.some((targetKey) => itemMatchesPromoTarget(item, targetKey));
+        if (!matchesTarget) return false;
     }
 
     // Verificar duración
@@ -866,7 +929,6 @@ function evaluatePricing(items, client, isNewClient, selectedPromoIds) {
     const baseVol = getBaseVolumeDiscountFor(distinctPlatforms1m, totalProfiles1m);
     const baseTime = getBaseTime3mDiscount();
 
-    // Evaluar promos personalizadas habilitadas
     const activeSelectedPromos = (appData.promos || []).filter(
         (p) => p.active && (!selectedPromoIds || selectedPromoIds.has(p.id))
     );
@@ -874,6 +936,18 @@ function evaluatePricing(items, client, isNewClient, selectedPromoIds) {
     const promoCandidatesByItem = items.map(() => []);
 
     activeSelectedPromos.forEach((promo) => {
+        const matchMode = promo.platformMatchMode || "any";
+        const targets = Array.isArray(promo.platforms) ? promo.platforms : [];
+
+        if ((matchMode === "all_required" || matchMode === "exact_only") && targets.length === 0) {
+            return;
+        }
+
+        if (matchMode === "exact_only") {
+            const hasOutsideItem = items.some((item) => !targets.some((t) => itemMatchesPromoTarget(item, t)));
+            if (hasOutsideItem) return;
+        }
+
         const eligibleIndices = [];
         const eligiblePlatformSet = new Set();
 
@@ -884,11 +958,24 @@ function evaluatePricing(items, client, isNewClient, selectedPromoIds) {
             }
         });
 
+        if (eligibleIndices.length === 0) return;
+
+        // Validar que TODOS los perfiles/plataformas obligatorios del combo estén presentes y elegibles
+        if (matchMode === "all_required" || matchMode === "exact_only") {
+            const allTargetsCovered = targets.every((targetKey) =>
+                eligibleIndices.some((idx) => itemMatchesPromoTarget(items[idx], targetKey))
+            );
+            if (!allTargetsCovered) return;
+        }
+
         const eligibleDistinct = eligiblePlatformSet.size;
         if (eligibleDistinct === 0) return;
 
         const pct = getPromoPercentForCount(promo, eligibleDistinct);
         if (pct <= 0) return;
+
+        const isCombo = matchMode === "all_required" || matchMode === "exact_only";
+        const isSpecific = targets.length > 0;
 
         eligibleIndices.forEach((idx) => {
             promoCandidatesByItem[idx].push({
@@ -897,6 +984,8 @@ function evaluatePricing(items, client, isNewClient, selectedPromoIds) {
                 promoName: promo.name,
                 percent: pct,
                 rate: pct / 100,
+                isCombo,
+                isSpecific,
                 label: `${promo.name} (-${pct}%)`,
                 shortLabel: `${promo.name} (-${pct}%)`,
                 color: "var(--success)",
@@ -942,11 +1031,17 @@ function evaluatePricing(items, client, isNewClient, selectedPromoIds) {
 
         promoCandidatesByItem[idx].forEach((c) => candidates.push(c));
 
-        // Elegir el mayor beneficio (en empate priorizar promo personalizada)
+        // Mayor beneficio gana; en empate prioriza promo de combo/específica sobre promo general
         let best = null;
         candidates.forEach((c) => {
-            if (!best || c.rate > best.rate || (c.rate === best.rate && c.source === "custom_promo" && best.source !== "custom_promo")) {
-                best = c;
+            if (!best) { best = c; return; }
+            if (c.rate > best.rate) { best = c; return; }
+            if (c.rate === best.rate) {
+                if (c.source === "custom_promo" && best.source !== "custom_promo") { best = c; return; }
+                if (c.source === "custom_promo" && best.source === "custom_promo") {
+                    if (c.isCombo && !best.isCombo) { best = c; return; }
+                    if (c.isSpecific && !best.isSpecific && !best.isCombo) { best = c; return; }
+                }
             }
         });
 
@@ -1154,8 +1249,13 @@ function renderPromosSection() {
                   `
                 : `<span class="promo-rate-pill">${Number(promo.flatPercent || 0)}% OFF</span>`;
 
-            const platformsChip = Array.isArray(promo.platforms) && promo.platforms.length > 0
-                ? `📺 ${promo.platforms.join(", ")}`
+            const matchMode = promo.platformMatchMode || "any";
+            const isCombo = matchMode === "all_required" || matchMode === "exact_only";
+            const formattedTargets = Array.isArray(promo.platforms)
+                ? promo.platforms.map(formatPromoTargetLabel)
+                : [];
+            const platformsChip = formattedTargets.length > 0
+                ? `${isCombo ? "📦" : "📺"} ${formattedTargets.join(isCombo ? " + " : ", ")}`
                 : "📺 Todas las plataformas";
 
             const card = document.createElement("div");
@@ -1183,6 +1283,7 @@ function renderPromosSection() {
                     <span class="promo-meta-chip">${getPromoScopeLabel(promo.scope)}</span>
                     <span class="promo-meta-chip">${promo.autoApply ? "⚡ Automática" : "👆 Manual"}</span>
                     <span class="promo-meta-chip">${platformsChip}</span>
+                    ${isCombo ? `<span class="promo-meta-chip" style="color: #fcd34d; border-color: rgba(245,158,11,0.4);">${getPromoMatchModeLabel(matchMode)}</span>` : ""}
                 </div>
 
                 <div class="promo-card-actions">
@@ -1235,6 +1336,7 @@ function openPromoModal(promoId) {
     document.getElementById("promoDescription").value = isEdit ? (promo.description || "") : "";
     document.getElementById("promoScope").value = isEdit ? promo.scope : "first_time_platform";
     document.getElementById("promoDiscountMode").value = isEdit ? promo.discountMode : "flat";
+    document.getElementById("promoPlatformMatchMode").value = isEdit ? (promo.platformMatchMode || "any") : "any";
     document.getElementById("promoFlatPercent").value = isEdit ? (promo.flatPercent ?? 25) : 25;
     document.getElementById("promoTier1").value = isEdit ? ((promo.tiers || {})[1] ?? 15) : 15;
     document.getElementById("promoTier2").value = isEdit ? ((promo.tiers || {})[2] ?? 15) : 15;
@@ -1245,21 +1347,25 @@ function openPromoModal(promoId) {
     const delBtn = document.getElementById("promoDeleteBtn");
     if (delBtn) delBtn.style.display = isEdit ? "inline-flex" : "none";
 
-    // Renderizar checkboxes de plataformas disponibles
+    // Renderizar checkboxes distinguiendo Smart vs Común
     const picker = document.getElementById("promoPlatformsPicker");
     if (picker) {
         const selectedPlatforms = new Set(isEdit && Array.isArray(promo.platforms) ? promo.platforms : []);
-        const names = getAllActiveCatalogPlatformNames();
-        picker.innerHTML = names.map((name) => `
-            <label class="promo-platform-chip">
-                <input type="checkbox" class="promo-platform-checkbox" value="${escapeAttr(name)}" ${selectedPlatforms.has(name) ? "checked" : ""} />
-                <span>${platformIconInline(name, 14)} ${name}</span>
-            </label>
-        `).join("");
+        const targets = getAllPromoPlatformTargets();
+        picker.innerHTML = targets.map((t) => {
+            const isChecked = selectedPlatforms.has(t.key) || selectedPlatforms.has(t.platform);
+            return `
+                <label class="promo-platform-chip">
+                    <input type="checkbox" class="promo-platform-checkbox" value="${escapeAttr(t.key)}" ${isChecked ? "checked" : ""} />
+                    <span>${platformIconInline(t.platform, 14)} ${t.label}</span>
+                </label>
+            `;
+        }).join("");
     }
 
     handlePromoScopeChange();
     handlePromoModeChange();
+    handlePromoPlatformMatchChange();
     openModal("promoModal");
 }
 
@@ -1271,6 +1377,7 @@ document.getElementById("promoForm").addEventListener("submit", function (e) {
     const description = document.getElementById("promoDescription").value.trim();
     const scope = document.getElementById("promoScope").value;
     const discountMode = document.getElementById("promoDiscountMode").value;
+    const platformMatchMode = document.getElementById("promoPlatformMatchMode").value || "any";
     const flatPercent = parseFloat(document.getElementById("promoFlatPercent").value) || 0;
     const tier1 = parseFloat(document.getElementById("promoTier1").value) || 0;
     const tier2 = parseFloat(document.getElementById("promoTier2").value) || 0;
@@ -1295,12 +1402,18 @@ document.getElementById("promoForm").addEventListener("submit", function (e) {
 
     const platforms = Array.from(document.querySelectorAll(".promo-platform-checkbox:checked")).map((cb) => cb.value);
 
+    if ((platformMatchMode === "all_required" || platformMatchMode === "exact_only") && platforms.length === 0) {
+        alert("⚠️ Para un combo obligatorio o exclusivo tenés que tildar al menos una plataforma.");
+        return;
+    }
+
     const promoObj = {
         id: id || "promo_" + Date.now(),
         name,
         description,
         scope,
         discountMode,
+        platformMatchMode,
         flatPercent,
         tiers: { 1: tier1, 2: tier2, 3: tier3 },
         platforms,
@@ -1667,6 +1780,7 @@ function buildPublicCatalogPayload() {
                 3: Number((p.tiers && p.tiers[3]) || 0),
             },
             platforms: Array.isArray(p.platforms) ? p.platforms : [],
+            platformMatchMode: p.platformMatchMode || "any",
             autoApply: !!p.autoApply,
         }));
 
@@ -3183,7 +3297,11 @@ document.getElementById("editPlatformCatalogForm").addEventListener("submit", fu
         });
         (appData.promos || []).forEach((pr) => {
             if (Array.isArray(pr.platforms)) {
-                pr.platforms = pr.platforms.map((p) => (p === oldName ? newName : p));
+                pr.platforms = pr.platforms.map((p) => {
+                    if (p === oldName) return newName;
+                    if (p.startsWith(oldName + "::")) return newName + p.slice(oldName.length);
+                    return p;
+                });
             }
         });
     }
