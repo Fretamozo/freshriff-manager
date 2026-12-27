@@ -2189,14 +2189,212 @@ function setupRealtimeListener() {
 // Inicialización y Autenticación (Sesión Persistente)
 // =========================================================
 
+// =========================================================
+// Pantalla de Carga Orbital + Transición de Logo al Header
+// =========================================================
+
+let splashActive = false;
+let splashStartedAt = 0;
+let splashOrbitRaf = null;
+let splashOrbitAngle = 0;
+let pendingLoginLogoRect = null;
+const SPLASH_MIN_DURATION = 1400; // ms mínimos para lucir la órbita sin hacerse pesada
+
+function getSplashCenterRect() {
+    const size = window.innerWidth <= 480 ? 96 : 114;
+    return {
+        left: (window.innerWidth - size) / 2,
+        top: (window.innerHeight - size) / 2,
+        width: size,
+        height: size,
+    };
+}
+
+function applyOrbRect(orb, rect, transitionStr) {
+    orb.style.transition = transitionStr || "none";
+    orb.style.left = rect.left + "px";
+    orb.style.top = rect.top + "px";
+    orb.style.width = rect.width + "px";
+    orb.style.height = rect.height + "px";
+}
+
+function startOrbitAnimation() {
+    if (splashOrbitRaf) cancelAnimationFrame(splashOrbitRaf);
+
+    const nodes = [
+        { el: document.getElementById("orbitPhone"), offset: 0 },
+        { el: document.getElementById("orbitLaptop"), offset: (Math.PI * 2) / 3 },
+        { el: document.getElementById("orbitTv"), offset: (Math.PI * 4) / 3 },
+    ];
+
+    const tilt = (-24 * Math.PI) / 180;
+    const cosT = Math.cos(tilt);
+    const sinT = Math.sin(tilt);
+    let lastTime = performance.now();
+
+    function tick(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        splashOrbitAngle += dt * 1.95; // velocidad de órbita
+
+        const isSmall = window.innerWidth <= 480;
+        const rx = isSmall ? 124 : 158;
+        const ry = isSmall ? 40 : 50;
+
+        nodes.forEach(({ el, offset }) => {
+            if (!el) return;
+            const theta = splashOrbitAngle + offset;
+            const ex = rx * Math.cos(theta);
+            const ey = ry * Math.sin(theta);
+
+            // Rotación diagonal (pasa de atrás hacia adelante y vuelve atrás)
+            const x = ex * cosT - ey * sinT;
+            const y = ex * sinT + ey * cosT;
+
+            // depth: -1 atrás del planeta, +1 adelante del planeta
+            const depth = Math.sin(theta);
+            const normDepth = (depth + 1) / 2; // 0 atrás -> 1 adelante
+            const scale = 0.62 + normDepth * 0.52;
+            const opacity = 0.42 + normDepth * 0.58;
+            const blur = depth < 0 ? (-depth * 1.2).toFixed(2) : "0";
+
+            el.style.zIndex = depth >= 0 ? "30" : "10";
+            el.style.opacity = opacity.toFixed(3);
+            el.style.filter = depth < 0 ? `blur(${blur}px) brightness(0.75)` : "none";
+            el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+        });
+
+        if (splashActive) {
+            splashOrbitRaf = requestAnimationFrame(tick);
+        }
+    }
+
+    splashOrbitRaf = requestAnimationFrame(tick);
+}
+
+function startManagerSplash(originRect) {
+    const loader = document.getElementById("splashLoader");
+    const orb = document.getElementById("splashOrb");
+    if (!loader || !orb) return;
+
+    splashActive = true;
+    splashStartedAt = performance.now();
+
+    loader.classList.remove("docking", "orbiting");
+    loader.classList.add("active");
+    loader.setAttribute("aria-hidden", "false");
+
+    const centerRect = getSplashCenterRect();
+
+    if (originRect && originRect.width > 0) {
+        // Viene desde el logo del login: arranca exacto donde estaba y viaja al centro
+        applyOrbRect(orb, originRect, "none");
+        orb.getBoundingClientRect(); // fuerza reflow para que la transición arranque limpia
+        requestAnimationFrame(() => {
+            applyOrbRect(orb, centerRect, "all 0.55s cubic-bezier(0.22, 1, 0.36, 1)");
+            setTimeout(() => {
+                if (splashActive) loader.classList.add("orbiting");
+            }, 220);
+        });
+    } else {
+        // Recarga con sesión ya abierta: aparece directamente en el centro orbitando
+        applyOrbRect(orb, centerRect, "none");
+        requestAnimationFrame(() => {
+            if (splashActive) loader.classList.add("orbiting");
+        });
+    }
+
+    startOrbitAnimation();
+}
+
+function finishManagerSplash(email) {
+    const loader = document.getElementById("splashLoader");
+    const orb = document.getElementById("splashOrb");
+    const main = document.getElementById("mainContent");
+
+    if (!loader || !orb || !splashActive) {
+        showMainContent(email);
+        return;
+    }
+
+    const elapsed = performance.now() - splashStartedAt;
+    const waitMs = Math.max(0, SPLASH_MIN_DURATION - elapsed);
+
+    setTimeout(() => {
+        if (!splashActive) return;
+
+        // Preparar dashboard ya poblado pero invisible para medir la posición exacta del logo del header
+        showMainContent(email);
+        if (main) {
+            main.classList.add("splash-revealing");
+            main.style.opacity = "0";
+        }
+
+        const headerLogo = document.querySelector(".header-logo-img");
+        const headerFallback = document.querySelector(".header-logo-fallback");
+        const targetLogoEl = (headerLogo && headerLogo.offsetWidth > 0) ? headerLogo : headerFallback;
+
+        if (targetLogoEl) targetLogoEl.style.opacity = "0";
+
+        requestAnimationFrame(() => {
+            const targetRect = targetLogoEl && targetLogoEl.getBoundingClientRect().width > 0
+                ? targetLogoEl.getBoundingClientRect()
+                : { left: 24, top: 14, width: 40, height: 40 };
+
+            // Inicia el vuelo al header + desvanecimiento del fondo y órbita
+            loader.classList.add("docking");
+            applyOrbRect(orb, targetRect, "all 0.65s cubic-bezier(0.22, 1, 0.36, 1)");
+
+            if (main) main.style.opacity = "1";
+
+            setTimeout(() => {
+                splashActive = false;
+                if (splashOrbitRaf) {
+                    cancelAnimationFrame(splashOrbitRaf);
+                    splashOrbitRaf = null;
+                }
+                if (targetLogoEl) targetLogoEl.style.opacity = "1";
+                if (main) {
+                    main.classList.remove("splash-revealing");
+                    main.style.opacity = "";
+                }
+                loader.classList.remove("active", "orbiting", "docking");
+                loader.setAttribute("aria-hidden", "true");
+            }, 680);
+        });
+    }, waitMs);
+}
+
+function abortManagerSplash() {
+    splashActive = false;
+    pendingLoginLogoRect = null;
+    if (splashOrbitRaf) {
+        cancelAnimationFrame(splashOrbitRaf);
+        splashOrbitRaf = null;
+    }
+    const loader = document.getElementById("splashLoader");
+    if (loader) {
+        loader.classList.remove("active", "orbiting", "docking");
+        loader.setAttribute("aria-hidden", "true");
+    }
+    const headerLogo = document.querySelector(".header-logo-img");
+    if (headerLogo) headerLogo.style.opacity = "";
+}
+
+// =========================================================
+// Inicialización y Autenticación (Sesión Persistente)
+// =========================================================
+
 let currentAuthUid = null;
 
 document.addEventListener("DOMContentLoaded", () => {
     generateMonthSelector();
 
-    // Evitar parpadeo de login al refrescar cuando ya hay sesión guardada
+    // Si ya hay sesión guardada, arranca la pantalla de carga en vez del dashboard vacío en $0
     if (localStorage.getItem("freshRiffAuth") === "true") {
-        showMainContent(localStorage.getItem("freshRiffUser") || "");
+        document.getElementById("loginScreen").style.display = "none";
+        document.getElementById("mainContent").style.display = "none";
+        startManagerSplash(null);
     } else {
         showLoginScreen();
     }
@@ -2211,7 +2409,6 @@ document.addEventListener("DOMContentLoaded", () => {
             const email = user.email || localStorage.getItem("freshRiffUser") || "";
             localStorage.setItem("freshRiffAuth", "true");
             localStorage.setItem("freshRiffUser", email);
-            showMainContent(email);
 
             if (currentAuthUid !== user.uid) {
                 currentAuthUid = user.uid;
@@ -2219,8 +2416,19 @@ document.addEventListener("DOMContentLoaded", () => {
                     unsubscribe();
                     unsubscribe = null;
                 }
+
+                // Si vino desde el login, capturar origen y ocultar login para iniciar la órbita
+                if (!splashActive) {
+                    const originRect = pendingLoginLogoRect;
+                    pendingLoginLogoRect = null;
+                    document.getElementById("loginScreen").style.display = "none";
+                    startManagerSplash(originRect);
+                }
+
                 loadData().then(() => {
                     setupRealtimeListener();
+                }).finally(() => {
+                    finishManagerSplash(email);
                 });
             }
         } else {
@@ -2229,6 +2437,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 unsubscribe();
                 unsubscribe = null;
             }
+            abortManagerSplash();
             localStorage.removeItem("freshRiffAuth");
             localStorage.removeItem("freshRiffUser");
             sessionStorage.removeItem("freshRiffAuth");
@@ -2245,7 +2454,14 @@ function handleLogin(event) {
     const errorDiv = document.getElementById("loginError");
     const submitBtn = event.target.querySelector('button[type="submit"]');
 
-    if (submitBtn) submitBtn.disabled = true;
+    // Capturar posición exacta del logo redondo del login antes de que Firebase oculte la pantalla
+    const loginLogoWrap = document.querySelector(".login-logo-wrap");
+    pendingLoginLogoRect = loginLogoWrap ? loginLogoWrap.getBoundingClientRect() : null;
+
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>⏳</span> Verificando...';
+    }
 
     firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL)
         .catch(() => {})
@@ -2254,10 +2470,17 @@ function handleLogin(event) {
             errorDiv.classList.remove("show");
             localStorage.setItem("freshRiffAuth", "true");
             localStorage.setItem("freshRiffUser", email);
-            if (submitBtn) submitBtn.disabled = false;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<span>🔓</span> Ingresar al Sistema';
+            }
         })
         .catch(() => {
-            if (submitBtn) submitBtn.disabled = false;
+            pendingLoginLogoRect = null;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<span>🔓</span> Ingresar al Sistema';
+            }
             errorDiv.classList.add("show");
             document.getElementById("loginPassword").value = "";
             document.getElementById("loginPassword").focus();

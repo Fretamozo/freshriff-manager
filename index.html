@@ -16,6 +16,75 @@
     <!-- Toast Container -->
     <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+    <!-- SPLASH LOADER ORBITAL -->
+    <div id="splashLoader" class="splash-loader" aria-hidden="true">
+        <div class="splash-backdrop"></div>
+
+        <!-- Escenario orbital centrado -->
+        <div class="splash-stage" id="splashStage">
+            <!-- Arco trasero de la órbita -->
+            <svg class="orbit-ring orbit-ring-back" viewBox="0 0 360 140" aria-hidden="true">
+                <path d="M 18 70 A 162 50 0 0 1 342 70" fill="none" stroke="url(#orbitGradBack)" stroke-width="1.5" stroke-dasharray="4 6" />
+                <defs>
+                    <linearGradient id="orbitGradBack" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.15" />
+                        <stop offset="50%" stop-color="#f43f5e" stop-opacity="0.45" />
+                        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.15" />
+                    </linearGradient>
+                </defs>
+            </svg>
+
+            <!-- Arco delantero de la órbita -->
+            <svg class="orbit-ring orbit-ring-front" viewBox="0 0 360 140" aria-hidden="true">
+                <path d="M 342 70 A 162 50 0 0 1 18 70" fill="none" stroke="url(#orbitGradFront)" stroke-width="1.8" />
+                <defs>
+                    <linearGradient id="orbitGradFront" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.2" />
+                        <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.75" />
+                        <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.25" />
+                    </linearGradient>
+                </defs>
+            </svg>
+
+            <!-- Satélite 1: Celular -->
+            <div class="orbit-device" id="orbitPhone" title="Móvil">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                    <line x1="10.5" y1="18.5" x2="13.5" y2="18.5" />
+                </svg>
+            </div>
+
+            <!-- Satélite 2: Notebook -->
+            <div class="orbit-device" id="orbitLaptop" title="Notebook">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="12" rx="2" />
+                    <path d="M 1.5 19 h 21" />
+                </svg>
+            </div>
+
+            <!-- Satélite 3: Smart TV -->
+            <div class="orbit-device" id="orbitTv" title="Smart TV">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="4" width="20" height="13" rx="2" />
+                    <line x1="8" y1="20" x2="16" y2="20" />
+                    <line x1="12" y1="17" x2="12" y2="20" />
+                </svg>
+            </div>
+        </div>
+
+        <!-- Logo redondo que vuela desde Login -> Centro -> Header -->
+        <div class="splash-orb" id="splashOrb">
+            <img src="css/unnamed.png" alt="FreshRiff" class="splash-orb-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+            <span class="splash-orb-fallback" style="display: none;">🎬</span>
+        </div>
+
+        <!-- Texto de estado -->
+        <div class="splash-status" id="splashStatus">
+            <span class="splash-status-title">FreshRiff Manager</span>
+            <span class="splash-status-sub">Sincronizando cuentas y clientes<span class="splash-dots"></span></span>
+        </div>
+    </div>
+
     <!-- LOGIN SCREEN -->
     <div id="loginScreen">
         <div class="login-backdrop"></div>
