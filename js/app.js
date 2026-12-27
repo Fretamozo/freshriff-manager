@@ -1765,7 +1765,6 @@ function saveData() {
     }).then(() => {
         console.log("✅ Guardado en Firebase");
         syncPublicMirror();
-    })
     }).catch((error) => {
         console.error("❌ Error guardando:", error);
         localStorage.setItem("freshRiffData", JSON.stringify(appData));
