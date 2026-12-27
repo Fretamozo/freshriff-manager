@@ -2282,6 +2282,7 @@ function startManagerSplash(originRect) {
 
     loader.classList.remove("docking", "orbiting");
     loader.classList.add("active");
+    orb.style.opacity = "1";
     loader.setAttribute("aria-hidden", "false");
 
     const centerRect = getSplashCenterRect();
@@ -2323,7 +2324,6 @@ function finishManagerSplash(email) {
     setTimeout(() => {
         if (!splashActive) return;
 
-        // Preparar dashboard ya poblado pero invisible para medir la posición exacta del logo del header
         showMainContent(email);
         if (main) {
             main.classList.add("splash-revealing");
@@ -2341,26 +2341,38 @@ function finishManagerSplash(email) {
                 ? targetLogoEl.getBoundingClientRect()
                 : { left: 24, top: 14, width: 40, height: 40 };
 
-            // Inicia el vuelo al header + desvanecimiento del fondo y órbita
             loader.classList.add("docking");
             applyOrbRect(orb, targetRect, "all 0.65s cubic-bezier(0.22, 1, 0.36, 1)");
 
             if (main) main.style.opacity = "1";
 
+            // Cuando el logo ya llegó encima del destino:
             setTimeout(() => {
-                splashActive = false;
-                if (splashOrbitRaf) {
-                    cancelAnimationFrame(splashOrbitRaf);
-                    splashOrbitRaf = null;
-                }
+                if (!splashActive) return;
+
+                // 1. Prendemos el logo real del header instantáneamente por debajo
                 if (targetLogoEl) targetLogoEl.style.opacity = "1";
-                if (main) {
-                    main.classList.remove("splash-revealing");
-                    main.style.opacity = "";
-                }
-                loader.classList.remove("active", "orbiting", "docking");
-                loader.setAttribute("aria-hidden", "true");
-            }, 680);
+
+                // 2. Disolvemos suave el logo volador que lo estaba tapando
+                orb.style.transition = "opacity 0.18s ease";
+                orb.style.opacity = "0";
+
+                setTimeout(() => {
+                    splashActive = false;
+                    if (splashOrbitRaf) {
+                        cancelAnimationFrame(splashOrbitRaf);
+                        splashOrbitRaf = null;
+                    }
+                    if (targetLogoEl) targetLogoEl.style.opacity = "";
+                    if (main) {
+                        main.classList.remove("splash-revealing");
+                        main.style.opacity = "";
+                    }
+                    orb.style.opacity = "";
+                    loader.classList.remove("active", "orbiting", "docking");
+                    loader.setAttribute("aria-hidden", "true");
+                }, 200);
+            }, 650);
         });
     }, waitMs);
 }
@@ -2488,6 +2500,7 @@ function handleLogin(event) {
 }
 
 function showLoginScreen() {
+    document.documentElement.classList.remove("pre-splash");
     document.getElementById("loginScreen").style.display = "flex";
     document.getElementById("mainContent").classList.remove("authenticated");
     document.getElementById("mainContent").style.display = "none";
@@ -2597,11 +2610,11 @@ function generateMonthSelector() {
 // =========================================================
 
 function showSection(sectionId) {
-    document.querySelectorAll(".section").forEach((s) => s.classList.remove("active"));
+    document.querySelectorAll(".section").forEach((s) => s.classList.remove("active", "tab-animated"));
     document.querySelectorAll(".nav-tab").forEach((t) => t.classList.remove("active"));
 
     const targetSection = document.getElementById(sectionId);
-    if (targetSection) targetSection.classList.add("active");
+    if (targetSection) targetSection.classList.add("active", "tab-animated");
 
     const targetTab = document.querySelector(`.nav-tab[data-section="${sectionId}"]`);
     if (targetTab) targetTab.classList.add("active");
