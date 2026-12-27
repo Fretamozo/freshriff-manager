@@ -305,7 +305,6 @@ body {
 
 #mainContent.authenticated {
     display: block;
-    animation: fadeIn 0.35s ease-out;
 }
 
 .app-header {
@@ -494,7 +493,10 @@ body {
 
 .section {
     display: none;
-    animation: fadeIn 0.3s ease-out;
+}
+
+.section.tab-animated {
+    animation: fadeIn 0.25s ease-out;
 }
 
 .section.active {
@@ -2588,7 +2590,7 @@ input::placeholder {
 }
 
 .header-logo-img {
-    transition: opacity 0.2s ease;
+    transition: none;
 }
 
 .splash-loader {
@@ -2817,4 +2819,12 @@ input::placeholder {
         width: 19px;
         height: 19px;
     }
+}
+
+html {
+    scrollbar-gutter: stable;
+}
+
+html.pre-splash #loginScreen {
+    display: none !important;
 }
